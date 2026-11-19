@@ -122,23 +122,6 @@ public sealed class MiningService
         };
     }
 
-    public MiningResult MineText(string text, string alphabet, Action<long, TimeSpan>? reportProgress = null)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(text);
-        ArgumentNullException.ThrowIfNull(alphabet);
-        if (alphabet.Length != 32 || alphabet.Distinct().Count() != 32)
-        {
-            throw new ArgumentException("The Base32 alphabet must contain 32 different characters.", nameof(alphabet));
-        }
-        string prefix = char.ToUpperInvariant(text[0]) + text[1..].ToLowerInvariant();
-        if (prefix.Length >= 52 || !prefix.All(character => alphabet.Contains(char.ToLowerInvariant(character))))
-        {
-            throw new ArgumentException("Text contains unsupported characters or is too long for the hash prefix.", nameof(text));
-        }
-
-        return Mine(nonce => hashingService.ComputeLetterHash(text, nonce, alphabet), prefix, reportProgress);
-    }
-
     private MiningResult Mine(Func<long, string> computeHash, string prefix, Action<long, TimeSpan>? reportProgress)
     {
         long nonce = 0;

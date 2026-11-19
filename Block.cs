@@ -14,12 +14,12 @@ public sealed class Block
 
     public int Index { get; init; }
     public DateTime TimeStamp { get; init; }
-    public string Data { get; set; } = string.Empty;
-    public string Author { get; set; } = string.Empty;
-    [JsonInclude]
-    public string PreviousHash { get; internal set; } = string.Empty;
+    public string Data { get; init; } = string.Empty;
+    public string Author { get; init; } = string.Empty;
+    public string PreviousHash { get; init; } = string.Empty;
     public int DifficultyAtMining { get; init; } = 1;
-    public long Nonce { get; set; }
+    [JsonInclude]
+    public long Nonce { get; internal set; }
     [JsonInclude]
     public long MiningAttempts { get; internal set; }
     [JsonInclude]

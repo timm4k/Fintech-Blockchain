@@ -2,12 +2,18 @@ namespace FintechBlockchain;
 
 public sealed class TransactionService
 {
-    public Transaction CreateTransaction(string from, string to, decimal amount)
+    public Transaction CreateTransaction(Wallet sender, string to, decimal amount)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(from);
-        ArgumentException.ThrowIfNullOrWhiteSpace(to);
-        var transaction = new Transaction(Guid.NewGuid(), from.Trim(), to.Trim(), amount,
-            "BTC", DateTime.UtcNow);
+        ArgumentNullException.ThrowIfNull(sender);
+        WalletService.RequireAddress(to);
+        ValidateAmount(amount);
+        if (sender.Address == to) throw new ArgumentException("Sender and recipient must be different");
+        var transaction = new Transaction(Guid.NewGuid(), sender.Address, to, amount,
+            "BTC", DateTime.UtcNow, sender.PublicKey, string.Empty);
+        transaction = transaction with
+        {
+            Signature = Convert.ToBase64String(sender.Sign(transaction.GetDataToSign()))
+        };
         Validate(transaction);
         return transaction;
     }
@@ -15,16 +21,28 @@ public sealed class TransactionService
     public static void Validate(Transaction transaction)
     {
         ArgumentNullException.ThrowIfNull(transaction);
-        ArgumentException.ThrowIfNullOrWhiteSpace(transaction.From);
-        ArgumentException.ThrowIfNullOrWhiteSpace(transaction.To);
-        ArgumentException.ThrowIfNullOrWhiteSpace(transaction.Asset);
-        if (transaction.Amount <= 0)
-        {
-            throw new ArgumentException("Amount must be greater than zero");
-        }
+        WalletService.RequireAddress(transaction.To);
+        ValidateAmount(transaction.Amount);
+        if (transaction.Asset != "BTC") throw new ArgumentException("Only BTC transactions are supported");
         if (transaction.Id == Guid.Empty || transaction.TimeStamp.Kind != DateTimeKind.Utc)
-        {
             throw new ArgumentException("Transaction requires an ID and a UTC timestamp");
+        if (transaction.IsCoinbase)
+        {
+            if (transaction.From != Transaction.CoinbaseSender
+                || transaction.SenderPublicKey != string.Empty || transaction.Signature != string.Empty)
+                throw new ArgumentException("Invalid coinbase transaction");
+            return;
         }
+        WalletService.RequireAddress(transaction.From);
+        if (transaction.From == transaction.To)
+            throw new ArgumentException("Sender and recipient must be different");
+        if (!WalletService.VerifySignature(transaction))
+            throw new ArgumentException("Invalid transaction signature or sender public key");
+    }
+
+    private static void ValidateAmount(decimal amount)
+    {
+        if (amount <= 0 || decimal.Round(amount, 8) != amount)
+            throw new ArgumentException("BTC amount must be positive with at most 8 decimal places");
     }
 }

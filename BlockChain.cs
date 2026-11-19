@@ -1,19 +1,18 @@
-using System.Diagnostics;
-
 namespace FintechBlockchain;
 
 public sealed class BlockChain
 {
+    public const decimal MiningReward = 50m;
     private readonly List<Block> blocks = [];
     private readonly HashingService hashingService = new();
     private readonly MiningService miningService;
+    private readonly BalanceService balanceService = new();
     private readonly Action<long, TimeSpan>? reportProgress;
 
     public IReadOnlyList<Block> Chain { get; }
     public int Difficulty { get; private set; }
     public int AdjustmentInterval { get; }
     public TimeSpan TargetBlockTime { get; }
-    public TimeSpan LastAverageMiningTime { get; private set; }
 
     public BlockChain(
         int difficulty = 1,
@@ -59,43 +58,14 @@ public sealed class BlockChain
         blocks.Add(genesisBlock);
     }
 
-    public void AddBlock(string data)
-    {
-        AddBlock(data, hashingService.ComputeHash("author:anonymous"));
-    }
-
-    public void AddBlock(string data, string author)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(data);
-        ArgumentException.ThrowIfNullOrWhiteSpace(author);
-
-        Block lastBlock = blocks[^1];
-        var newBlock = new Block
-        {
-            Index = lastBlock.Index + 1,
-            TimeStamp = DateTime.UtcNow,
-            Data = data,
-            Author = author,
-            PreviousHash = lastBlock.Hash,
-            DifficultyAtMining = Difficulty
-        };
-
-        AppendBlock(newBlock);
-    }
-
     public void AddBlock(IEnumerable<Transaction> transactions, string author)
     {
         ArgumentNullException.ThrowIfNull(transactions);
-        ArgumentException.ThrowIfNullOrWhiteSpace(author);
-        if (!IsValid()) throw new InvalidOperationException("Repair the chain before adding a block");
+        WalletService.RequireAddress(author);
+        if (!IsValid()) throw new InvalidOperationException("Cannot add a block to an invalid blockchain");
         Transaction[] snapshot = transactions.ToArray();
-        if (snapshot.Length == 0) throw new ArgumentException("No pending transactions");
-        foreach (Transaction transaction in snapshot) TransactionService.Validate(transaction);
-        var knownIds = blocks.SelectMany(block => block.Transactions).Select(tx => tx.Id).ToHashSet();
-        foreach (Transaction transaction in snapshot)
-        {
-            if (!knownIds.Add(transaction.Id)) throw new ArgumentException("Duplicate transaction ID");
-        }
+        ValidatePendingTransactions(snapshot);
+        Transaction reward = Transaction.CreateCoinbaseTransaction(author, MiningReward);
         var block = new Block
         {
             Index = blocks.Count,
@@ -104,9 +74,48 @@ public sealed class BlockChain
             Author = author,
             PreviousHash = blocks[^1].Hash,
             DifficultyAtMining = Difficulty,
-            Transactions = snapshot
+            Transactions = new[] { reward }.Concat(snapshot).ToArray()
         };
         AppendBlock(block);
+    }
+
+    public decimal GetBalance(string address)
+    {
+        return balanceService.GetBalance(address, blocks);
+    }
+
+    public decimal GetAvailableBalance(string address, IEnumerable<Transaction> pending)
+    {
+        return balanceService.GetAvailableBalance(address, blocks, pending);
+    }
+
+    public void ValidatePendingTransactions(IEnumerable<Transaction> transactions)
+    {
+        Transaction[] snapshot = transactions.ToArray();
+        var ids = blocks.SelectMany(block => block.Transactions).Select(transaction => transaction.Id).ToHashSet();
+        foreach (Transaction transaction in snapshot)
+        {
+            TransactionService.Validate(transaction);
+            if (transaction.IsCoinbase) throw new ArgumentException("Only the blockchain can add mining rewards");
+            if (!ids.Add(transaction.Id)) throw new ArgumentException("Duplicate transaction ID");
+        }
+        balanceService.ValidateSpending(snapshot, blocks);
+    }
+
+    private void ValidateBlockEconomics(Block block, IEnumerable<Block> previousBlocks)
+    {
+        if (block.Index == 0)
+        {
+            if (block.Transactions.Count != 0) throw new InvalidOperationException("Genesis must not create funds");
+            return;
+        }
+        if (block.Transactions.Count == 0 || !block.Transactions[0].IsCoinbase
+            || block.Transactions.Count(transaction => transaction.IsCoinbase) != 1)
+            throw new InvalidOperationException("Each block must start with exactly one mining reward");
+        Transaction reward = block.Transactions[0];
+        if (reward.To != block.Author || reward.Amount != MiningReward)
+            throw new InvalidOperationException("Mining reward must match the miner address and allowed amount");
+        balanceService.ValidateSpending(block.Transactions.Skip(1), previousBlocks);
     }
 
     private void AppendBlock(Block block)
@@ -146,7 +155,6 @@ public sealed class BlockChain
     {
         double averageTicks = blocks.TakeLast(AdjustmentInterval)
             .Average(block => (double)block.MiningDuration.Ticks);
-        LastAverageMiningTime = TimeSpan.FromTicks((long)averageTicks);
 
         if (averageTicks < TargetBlockTime.Ticks / 2.0)
         {
@@ -163,15 +171,6 @@ public sealed class BlockChain
         return index >= 0 && index < blocks.Count ? blocks[index] : null;
     }
 
-    public IReadOnlyList<Block> FindBlocksByData(string text)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(text);
-
-        return blocks
-            .Where(block => block.Data.Contains(text, StringComparison.OrdinalIgnoreCase))
-            .ToArray();
-    }
-
     public (Transaction Transaction, int BlockIndex)? FindTransactionById(Guid id)
     {
         foreach (Block block in blocks)
@@ -182,19 +181,18 @@ public sealed class BlockChain
         return null;
     }
 
-    public IReadOnlyList<(Transaction Transaction, int BlockIndex)> FindTransactionsByUser(
-        string user, TransactionDirection direction = TransactionDirection.All)
+    public IReadOnlyList<(Transaction Transaction, int BlockIndex)> FindTransactionsByAddress(
+        string address, TransactionDirection direction = TransactionDirection.All)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(user);
+        WalletService.RequireAddress(address);
         if (!Enum.IsDefined(direction)) throw new ArgumentOutOfRangeException(nameof(direction));
-        user = user.Trim();
         var results = new List<(Transaction Transaction, int BlockIndex)>();
         foreach (Block block in blocks)
         {
             foreach (Transaction transaction in block.Transactions)
             {
-                bool isSender = string.Equals(transaction.From, user, StringComparison.OrdinalIgnoreCase);
-                bool isRecipient = string.Equals(transaction.To, user, StringComparison.OrdinalIgnoreCase);
+                bool isSender = string.Equals(transaction.From, address, StringComparison.OrdinalIgnoreCase);
+                bool isRecipient = string.Equals(transaction.To, address, StringComparison.OrdinalIgnoreCase);
                 bool matches = direction switch
                 {
                     TransactionDirection.Sent => isSender,
@@ -209,11 +207,33 @@ public sealed class BlockChain
 
     public InvalidBlockResult? FindFirstInvalidBlock()
     {
+        var transactionIds = new HashSet<Guid>();
         for (int index = 0; index < blocks.Count; index++)
         {
             Block block = blocks[index];
             string expectedPreviousHash = index == 0 ? "0" : blocks[index - 1].Hash;
             List<string> reasons = [];
+            foreach (Transaction transaction in block.Transactions)
+            {
+                try
+                {
+                    TransactionService.Validate(transaction);
+                    if (!transactionIds.Add(transaction.Id)) reasons.Add("Duplicate transaction ID");
+                }
+                catch (ArgumentException exception)
+                {
+                    reasons.Add($"Invalid transaction: {exception.Message}");
+                }
+            }
+
+            try
+            {
+                ValidateBlockEconomics(block, blocks.Take(index));
+            }
+            catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or OverflowException)
+            {
+                reasons.Add(exception.Message);
+            }
 
             if (block.Index != index)
             {
@@ -245,41 +265,5 @@ public sealed class BlockChain
     public bool IsValid()
     {
         return FindFirstInvalidBlock() is null;
-    }
-
-    public bool IsChainValid()
-    {
-        return IsValid();
-    }
-
-    public RepairResult RepairChain(int startIndex)
-    {
-        ArgumentOutOfRangeException.ThrowIfNegative(startIndex);
-        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(startIndex, blocks.Count);
-        InvalidBlockResult? invalid = FindFirstInvalidBlock();
-        if (invalid is not null && invalid.Index < startIndex)
-        {
-            throw new InvalidOperationException($"Repair must start at or before invalid block {invalid.Index}.");
-        }
-        for (int index = startIndex; index < blocks.Count; index++)
-        {
-            if (blocks[index].Index != index || blocks[index].DifficultyAtMining is < 1 or > 64)
-            {
-                throw new InvalidOperationException("Repair requires valid block indices and original mining difficulties.");
-            }
-        }
-
-        long attempts = 0;
-        var stopwatch = Stopwatch.StartNew();
-        for (int index = startIndex; index < blocks.Count; index++)
-        {
-            Block block = blocks[index];
-            block.PreviousHash = index == 0 ? "0" : blocks[index - 1].Hash;
-            miningService.MineBlock(block, reportProgress);
-            attempts = checked(attempts + block.MiningAttempts);
-        }
-        stopwatch.Stop();
-
-        return new RepairResult(blocks.Count - startIndex, attempts, stopwatch.Elapsed);
     }
 }

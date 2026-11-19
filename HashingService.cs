@@ -6,9 +6,6 @@ namespace FintechBlockchain;
 
 public sealed class HashingService
 {
-    public const string UkrainianAlphabet = "абвгдеєжзиіїйклмнопрстуфхцчшщьюя";
-    public const string LatinAlphabet = "abcdefghijklmnopqrstuvwxyz234567";
-
     public string ComputeHash(string data)
     {
         return Convert.ToHexStringLower(ComputeDigest(data));
@@ -32,35 +29,6 @@ public sealed class HashingService
             block.Index, block.TimeStamp, block.Data, block.PreviousHash,
             block.DifficultyAtMining, block.Author, block.Transactions
         });
-    }
-
-    public string ComputeLetterHash(string data, long nonce, string alphabet)
-    {
-        byte[] digest = ComputeDigest($"{data}|{nonce}");
-        char[] encoded = new char[(digest.Length * 8 + 4) / 5];
-        int buffer = 0;
-        int bits = 0;
-        int index = 0;
-
-        foreach (byte value in digest)
-        {
-            buffer = (buffer << 8) | value;
-            bits += 8;
-            while (bits >= 5)
-            {
-                bits -= 5;
-                encoded[index++] = alphabet[(buffer >> bits) & 31];
-            }
-            buffer &= (1 << bits) - 1;
-        }
-
-        if (bits > 0)
-        {
-            encoded[index] = alphabet[buffer << (5 - bits)];
-        }
-
-        encoded[0] = char.ToUpperInvariant(encoded[0]);
-        return new string(encoded);
     }
 
     private static byte[] ComputeDigest(string data)

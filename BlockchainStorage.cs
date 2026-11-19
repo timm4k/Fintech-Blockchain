@@ -17,7 +17,7 @@ public sealed class BlockchainStorage(string path)
         BlockChain chain = BlockChain.Restore(ledger.Blocks, ledger.Difficulty,
             ledger.AdjustmentInterval, ledger.TargetBlockTime, reportProgress);
         List<Transaction> pending = ledger.Pending ?? [];
-        ValidatePending(chain, pending);
+        chain.ValidatePendingTransactions(pending);
         return (chain, pending);
     }
 
@@ -26,7 +26,7 @@ public sealed class BlockchainStorage(string path)
         InvalidBlockResult? invalid = chain.FindFirstInvalidBlock();
         if (invalid is not null)
             throw new InvalidOperationException($"Cannot save block {invalid.Index}: {invalid.Reason}");
-        ValidatePending(chain, pending);
+        chain.ValidatePendingTransactions(pending);
         string fullPath = Path.GetFullPath(path);
         Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
         string temporaryPath = fullPath + ".tmp";
@@ -38,16 +38,6 @@ public sealed class BlockchainStorage(string path)
             stream.Flush(flushToDisk: true);
         }
         File.Move(temporaryPath, fullPath, overwrite: true);
-    }
-
-    private static void ValidatePending(BlockChain chain, IEnumerable<Transaction> pending)
-    {
-        var ids = chain.Chain.SelectMany(block => block.Transactions).Select(tx => tx.Id).ToHashSet();
-        foreach (Transaction transaction in pending)
-        {
-            TransactionService.Validate(transaction);
-            if (!ids.Add(transaction.Id)) throw new ArgumentException("Duplicate transaction ID");
-        }
     }
 
     private sealed record StoredLedger(List<Block> Blocks,
