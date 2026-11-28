@@ -18,6 +18,11 @@ public sealed class TransactionService
         return transaction;
     }
 
+    public void ValidateTransaction(Transaction transaction)
+    {
+        Validate(transaction);
+    }
+
     public static void Validate(Transaction transaction)
     {
         ArgumentNullException.ThrowIfNull(transaction);

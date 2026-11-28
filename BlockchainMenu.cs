@@ -10,14 +10,13 @@ public sealed class BlockchainMenu
     private readonly BlockChainDisplayService display = new();
     private readonly TransactionService transactions = new();
     private readonly BlockChain chain;
-    private readonly List<Transaction> pending;
     private bool hasUnsavedChanges;
 
     public BlockchainMenu(BlockchainStorage storage, WalletService wallets)
     {
         this.storage = storage;
         this.wallets = wallets;
-        (chain, pending) = storage.Load(display.DisplayMiningProgress);
+        chain = storage.Load(display.DisplayMiningProgress);
     }
 
     public void Run()
@@ -25,20 +24,41 @@ public sealed class BlockchainMenu
         while (true)
         {
             Console.WriteLine();
-            Console.WriteLine("1 - Create wallet");
-            Console.WriteLine("2 - Show wallet balances");
-            Console.WriteLine("3 - Add transaction");
-            Console.WriteLine("4 - Mine block");
-            Console.WriteLine("5 - Show transaction history");
-            Console.WriteLine("6 - Validate blockchain");
-            Console.WriteLine("7 - Show blockchain");
-            Console.WriteLine("8 - Show wallet transaction history");
-            Console.WriteLine("0 - Exit");
+            Console.WriteLine(new string('=', 66));
+            Console.WriteLine($"  BLOCKCHAIN MENU                         Mempool: {chain.Mempool.Count}");
+            Console.WriteLine(new string('-', 66));
+            Console.WriteLine("  1 - Create wallet            6 - Validate blockchain");
+            Console.WriteLine("  2 - Show wallet balances     7 - Show blockchain");
+            Console.WriteLine("  3 - Add transaction          8 - Show wallet transaction history");
+            Console.WriteLine("  4 - Mine block               9 - Show mempool");
+            Console.WriteLine("  5 - Show transaction history");
+            Console.WriteLine(" 10 - Resubmit confirmed transaction");
+            Console.WriteLine(" 11 - Verify transaction Merkle proof");
+            Console.WriteLine(" 12 - Demonstrate Merkle integrity (8 transactions)");
+            Console.WriteLine("  0 - Exit");
+            Console.WriteLine(new string('=', 66));
             Console.Write("Choose an option: ");
             string? option = Console.ReadLine()?.Trim();
             try
             {
                 SaveChanges();
+                string? heading = option switch
+                {
+                    "1" => "CREATE WALLET",
+                    "2" => "WALLET BALANCES",
+                    "3" => "ADD TRANSACTION",
+                    "4" => "MINE BLOCK",
+                    "5" => "TRANSACTION HISTORY",
+                    "6" => "VALIDATE BLOCKCHAIN",
+                    "7" => "BLOCKCHAIN",
+                    "8" => "WALLET TRANSACTION HISTORY",
+                    "9" => "MEMPOOL",
+                    "10" => "RESUBMIT CONFIRMED TRANSACTION",
+                    "11" => "MERKLE PROOF",
+                    "12" => "MERKLE INTEGRITY DEMONSTRATION",
+                    _ => null
+                };
+                if (heading is not null) PrintSection(heading);
                 switch (option)
                 {
                     case null:
@@ -54,7 +74,7 @@ public sealed class BlockchainMenu
                         CreateTransaction();
                         break;
                     case "4":
-                        AddBlock();
+                        MineBlock();
                         break;
                     case "5":
                         ShowHistory();
@@ -68,8 +88,20 @@ public sealed class BlockchainMenu
                     case "8":
                         ShowWalletHistory();
                         break;
+                    case "9":
+                        display.DisplayMempool(chain.Mempool);
+                        break;
+                    case "10":
+                        ResubmitConfirmedTransaction();
+                        break;
+                    case "11":
+                        ShowMerkleProof();
+                        break;
+                    case "12":
+                        new MerkleDemo(display).Run();
+                        break;
                     default:
-                        Console.WriteLine("Choose a number from 0 to 8");
+                        Console.WriteLine("Choose a number from 0 to 12");
                         break;
                 }
             }
@@ -100,6 +132,15 @@ public sealed class BlockchainMenu
         }
     }
 
+    private static void PrintSection(string title)
+    {
+        Console.WriteLine();
+        Console.WriteLine(new string('-', 66));
+        Console.WriteLine($"  {title}");
+        Console.WriteLine(new string('-', 66));
+        Console.WriteLine();
+    }
+
     private void CreateWallet()
     {
         string name = ReadRequired("Wallet name: ");
@@ -109,6 +150,7 @@ public sealed class BlockchainMenu
         string confirmation = PasswordInput.Read("Confirm password: ");
         if (password != confirmation) throw new ArgumentException("Passwords do not match");
         WalletInfo wallet = wallets.CreateWallet(name, password);
+        Console.WriteLine();
         DisplayWallet(wallet);
         Console.WriteLine("Private key saved in an encrypted wallet file");
     }
@@ -128,7 +170,7 @@ public sealed class BlockchainMenu
         {
             WalletInfo wallet = list[index];
             decimal confirmed = chain.GetBalance(wallet.Address);
-            decimal available = chain.GetAvailableBalance(wallet.Address, pending);
+            decimal available = chain.GetAvailableBalance(wallet.Address);
             Console.WriteLine($"{index + 1,-4}{wallet.Name.PadRight(nameWidth)}{DisplayText.Shorten(wallet.Address),-16}{confirmed,12:0.########}{confirmed - available,12:0.########}{available,12:0.########}");
         }
     }
@@ -136,15 +178,17 @@ public sealed class BlockchainMenu
     private void DisplayWallet(WalletInfo wallet)
     {
         decimal confirmed = chain.GetBalance(wallet.Address);
-        decimal available = chain.GetAvailableBalance(wallet.Address, pending);
+        decimal available = chain.GetAvailableBalance(wallet.Address);
         Console.WriteLine($"Name: {wallet.Name} | Address: {DisplayText.Shorten(wallet.Address)}");
         Console.WriteLine($"Balance: {confirmed} BTC | Reserved: {confirmed - available} BTC | Available: {available} BTC");
     }
 
     private static void DisplayWalletList(IReadOnlyList<WalletInfo> list)
     {
+        Console.WriteLine($"  {"#",-4}{"Name",-28}Address");
         for (int index = 0; index < list.Count; index++)
-            Console.WriteLine($"[{index + 1}] {list[index].Name} ({DisplayText.Shorten(list[index].Address)})");
+            Console.WriteLine($"  {index + 1,-4}{list[index].Name,-28}{DisplayText.Shorten(list[index].Address)}");
+        Console.WriteLine();
     }
 
     private void CreateTransaction()
@@ -154,7 +198,7 @@ public sealed class BlockchainMenu
         DisplayWalletList(list);
         string from = SelectWalletAddress(list, "Sender name or number: ");
         string to = SelectWalletAddress(list, "Recipient name, number or full address: ", allowExternal: true);
-        decimal available = chain.GetAvailableBalance(from, pending);
+        decimal available = chain.GetAvailableBalance(from);
         Console.WriteLine($"Available to send: {available} BTC");
         decimal amount;
         while (true)
@@ -171,35 +215,99 @@ public sealed class BlockchainMenu
         Console.WriteLine($"Sender: {selected.Name} | {DisplayText.Shorten(from)}");
         using Wallet sender = wallets.UnlockWallet(from, PasswordInput.Read("Sender wallet password: "));
         Transaction transaction = transactions.CreateTransaction(sender, to, amount);
-        chain.ValidatePendingTransactions(pending.Append(transaction));
-        pending.Add(transaction);
+        chain.SubmitTransaction(transaction);
         hasUnsavedChanges = true;
         SaveChanges();
-        Console.WriteLine($"Signed transaction added | Pending: {pending.Count}");
+        Console.WriteLine();
+        Console.WriteLine($"Signed transaction added | Pending: {chain.Mempool.Count}");
         display.DisplayTransactions([transaction]);
     }
 
-    private void AddBlock()
+    private void MineBlock()
     {
         IReadOnlyList<WalletInfo> list = wallets.ListWallets();
         if (list.Count == 0) throw new InvalidOperationException("Create a wallet first");
         DisplayWalletList(list);
         string author = SelectWalletAddress(list, "Miner name or number: ");
-        Console.WriteLine($"Mining block | Transfers: {pending.Count} | Reward: {BlockChain.MiningReward} BTC");
-        chain.AddBlock(pending, author);
-        pending.Clear();
+        Console.WriteLine($"Mining block | Transfers: {Math.Min(chain.Mempool.Count, chain.MaxTransactionsPerBlock)} | Reward: {BlockChain.MiningReward} BTC");
+        chain.MinePending(author);
         hasUnsavedChanges = true;
         SaveChanges();
         Block block = chain.Chain[^1];
-        Console.WriteLine($"Block: {block.Index} | Transfers: {block.Transactions.Count - 1} | Reward: {BlockChain.MiningReward} BTC | Miner: {DisplayText.Shorten(author)}");
-        Console.WriteLine($"Attempts: {block.MiningAttempts} | Mining time: {block.MiningDuration.TotalMilliseconds:F3} ms");
-        Console.WriteLine($"Miner balance: {chain.GetBalance(author)} BTC");
+        PrintSection("BLOCK MINED");
+        Console.WriteLine($"  Block:              {block.Index}");
+        Console.WriteLine($"  Transfers:          {block.Transactions.Count - 1} / {chain.MaxTransactionsPerBlock}");
+        Console.WriteLine($"  MerkleRoot:         {block.MerkleRoot}");
+        Console.WriteLine($"  Merkle integrity:   {(block.IsMerkleRootValid() ? "Valid" : "Invalid")}");
+        Console.WriteLine($"  Miner:              {DisplayText.Shorten(author)}");
+        Console.WriteLine($"  Coinbase reward:    {BlockChain.MiningReward} BTC");
+        Console.WriteLine($"  Attempts:           {block.MiningAttempts}");
+        Console.WriteLine($"  Mining time:        {block.MiningDuration.TotalMilliseconds:F3} ms");
+        Console.WriteLine($"  Mempool remaining:  {chain.Mempool.Count}");
+        Console.WriteLine($"  Miner balance:      {chain.GetBalance(author)} BTC");
+
+    }
+
+    private void ResubmitConfirmedTransaction()
+    {
+        string input = ReadRequired("Confirmed transaction ID: ");
+        if (!Guid.TryParse(input, out Guid id))
+            throw new ArgumentException("Enter a valid transaction ID");
+        var result = chain.FindTransactionById(id);
+        if (result is null)
+            throw new ArgumentException("Transaction not found in the blockchain");
+        Transaction transaction = result.Value.Transaction;
+        if (transaction.IsCoinbase)
+            throw new ArgumentException("Select a transfer, not a mining reward");
+
+        Console.WriteLine();
+        Console.WriteLine($"Confirmed in block: {result.Value.BlockIndex}");
+        display.DisplayTransactions([transaction]);
+        Console.WriteLine($"Already in chain: {chain.IsAlreadyInChain(transaction.Id.ToString())}");
+        Console.WriteLine($"Mempool before: {chain.Mempool.Count}");
+        try
+        {
+            chain.SubmitTransaction(transaction);
+            hasUnsavedChanges = true;
+            SaveChanges();
+            Console.WriteLine("Submission accepted");
+        }
+        catch (ArgumentException exception)
+        {
+            Console.WriteLine($"Submission rejected: {exception.Message}");
+        }
+        Console.WriteLine($"Mempool after:  {chain.Mempool.Count}");
+    }
+
+    private void ShowMerkleProof()
+    {
+        if (!int.TryParse(ReadRequired("Block index: "), out int index))
+            throw new ArgumentException("Enter a valid block index");
+        Block block = chain.FindBlockByIndex(index)
+            ?? throw new ArgumentException("Block not found");
+        if (block.Transactions.Count == 0)
+            throw new ArgumentException("This block contains no transactions");
+        for (int position = 0; position < block.Transactions.Count; position++)
+        {
+            Transaction item = block.Transactions[position];
+            Console.WriteLine($"[{position + 1}] {item.Id} | {item.Amount} BTC | {(item.IsCoinbase ? "Coinbase" : "Transfer")}");
+        }
+        if (!int.TryParse(ReadRequired("Transaction number: "), out int number)
+            || number < 1 || number > block.Transactions.Count)
+            throw new ArgumentException("Choose a listed transaction number");
+        Transaction transaction = block.Transactions[number - 1];
+        MerkleProof proof = block.GetMerkleProof(transaction.Id.ToString());
+        Console.WriteLine();
+        display.DisplayMerkleProof(transaction, proof, block.MerkleRoot);
+        Transaction changed = transaction with { Amount = transaction.Amount + 1m };
+        Console.WriteLine($"Changed Amount: {transaction.Amount} -> {changed.Amount} BTC");
+        Console.WriteLine($"Same proof after amount change: {(new MerkleService().VerifyMerkleProof(changed, proof, block.MerkleRoot) ? "Valid" : "Invalid")}");
     }
 
     private void SaveChanges()
     {
         if (!hasUnsavedChanges) return;
-        storage.Save(chain, pending);
+        storage.Save(chain);
         hasUnsavedChanges = false;
     }
 
@@ -222,11 +330,11 @@ public sealed class BlockchainMenu
 
     private void ShowHistory()
     {
-        Console.WriteLine($"TRANSACTION HISTORY | Confirmed: {chain.Chain.Sum(block => block.Transactions.Count)} | Pending: {pending.Count}");
+        Console.WriteLine($"TRANSACTION HISTORY | Confirmed: {chain.Chain.Sum(block => block.Transactions.Count)} | Pending: {chain.Mempool.Count}");
         Console.WriteLine("CONFIRMED");
         display.DisplayTransactions(chain.Chain.SelectMany(block => block.Transactions));
         Console.WriteLine("PENDING");
-        display.DisplayTransactions(pending);
+        display.DisplayTransactions(chain.Mempool.PendingTransactions);
     }
 
     private static string SelectWalletAddress(IReadOnlyList<WalletInfo> list, string prompt,

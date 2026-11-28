@@ -23,6 +23,8 @@ public sealed class BlockChainDisplayService
         Console.WriteLine($"Difficulty:   {block.DifficultyAtMining}");
         Console.WriteLine($"Nonce:        {block.Nonce}");
         Console.WriteLine($"Hash:         {block.Hash}");
+        Console.WriteLine($"MerkleRoot:   {block.MerkleRoot}");
+        Console.WriteLine($"Transactions: {block.Transactions.Count} | Merkle integrity: {(block.IsMerkleRootValid() ? "Valid" : "Invalid")}");
         Console.WriteLine($"Attempts:     {block.MiningAttempts}");
         Console.WriteLine($"Mining time:  {block.MiningDuration.TotalMilliseconds:F3} ms");
         if (block.Transactions.Count > 0) DisplayTransactions(block.Transactions);
@@ -70,6 +72,51 @@ public sealed class BlockChainDisplayService
             Console.WriteLine($"Block: {result.BlockIndex} | {direction}");
             DisplayTransactions([result.Transaction]);
         }
+    }
+
+    public void DisplayMempool(Mempool mempool)
+    {
+        Console.WriteLine($"MEMPOOL | Pending: {mempool.Count} | Order: FIFO");
+        DisplayTransactions(mempool.PendingTransactions);
+    }
+
+    public void DisplayMerkleIntegrity(Block block)
+    {
+        var merkle = new MerkleService();
+        Console.WriteLine($"Stored root:     {block.MerkleRoot}");
+        Console.WriteLine($"Recomputed root: {merkle.ComputeMerkleRoot(block.Transactions)}");
+        Console.WriteLine($"Merkle integrity: {(block.IsMerkleRootValid() ? "Valid" : "Invalid")}");
+        IReadOnlyList<CorruptedTransaction> corrupted = block.FindCorruptedTransactions();
+        Console.WriteLine($"Corrupted transactions: {corrupted.Count}");
+        if (corrupted.Count == 0) Console.WriteLine("All transactions are intact");
+        foreach (CorruptedTransaction item in corrupted)
+        {
+            Console.WriteLine();
+            Console.WriteLine($"Position: {item.Position + 1} | ID: {item.Id?.ToString() ?? "<missing>"}");
+            Console.WriteLine($"Original hash: {item.OriginalHash}");
+            Console.WriteLine($"Current hash:  {item.CurrentHash}");
+        }
+    }
+
+    public void DisplayMerkleProof(Transaction transaction, MerkleProof proof, string originalRoot)
+    {
+        var merkle = new MerkleService();
+        var hashing = new HashingService();
+        string current = merkle.ComputeTransactionHash(transaction);
+        Console.WriteLine($"Transaction: {transaction.Id} | Amount: {transaction.Amount} BTC");
+        Console.WriteLine($"Position: {proof.TransactionIndex + 1} | Block transactions: {proof.TransactionCount}");
+        Console.WriteLine($"Transaction hash: {current}");
+        Console.WriteLine($"Proof hashes: {proof.Steps.Count}");
+        for (int index = 0; index < proof.Steps.Count; index++)
+        {
+            MerkleProofStep step = proof.Steps[index];
+            Console.WriteLine($"Step {index + 1} | Sibling: {(step.IsLeft ? "Left" : "Right")} | {step.Hash}");
+            current = hashing.ComputeHash(step.IsLeft ? step.Hash + current : current + step.Hash);
+            Console.WriteLine($"         Result: {current}");
+        }
+        Console.WriteLine($"Trusted root:    {originalRoot}");
+        Console.WriteLine($"Recovered root:  {current}");
+        Console.WriteLine($"Proof result: {(merkle.VerifyMerkleProof(transaction, proof, originalRoot) ? "Valid" : "Invalid")}");
     }
 
     public void DisplayMiningProgress(long attempts, TimeSpan elapsed)

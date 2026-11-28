@@ -3,6 +3,8 @@ namespace FintechBlockchain;
 public sealed class BlockChain
 {
     public const decimal MiningReward = 50m;
+    public int MaxTransactionsPerBlock => 7;
+    public Mempool Mempool { get; } = new();
     private readonly List<Block> blocks = [];
     private readonly HashingService hashingService = new();
     private readonly MiningService miningService;
@@ -58,13 +60,27 @@ public sealed class BlockChain
         blocks.Add(genesisBlock);
     }
 
-    public void AddBlock(IEnumerable<Transaction> transactions, string author)
+    public bool IsAlreadyInChain(string txId)
     {
-        ArgumentNullException.ThrowIfNull(transactions);
+        return Guid.TryParse(txId, out Guid id)
+            && blocks.Any(block => block.Transactions.Any(transaction => transaction.Id == id));
+    }
+
+    public void SubmitTransaction(Transaction transaction)
+    {
+        ArgumentNullException.ThrowIfNull(transaction);
+        if (IsAlreadyInChain(transaction.Id.ToString()))
+            throw new ArgumentException("Transaction is already confirmed in the blockchain");
+        ValidatePendingTransactions(Mempool.PendingTransactions.Append(transaction));
+        Mempool.AddTransaction(transaction);
+    }
+
+    public void MinePending(string author)
+    {
         WalletService.RequireAddress(author);
-        if (!IsValid()) throw new InvalidOperationException("Cannot add a block to an invalid blockchain");
-        Transaction[] snapshot = transactions.ToArray();
-        ValidatePendingTransactions(snapshot);
+        if (!IsValid()) throw new InvalidOperationException("Cannot mine a block on an invalid blockchain");
+        IReadOnlyList<Transaction> batch = Mempool.Peek(MaxTransactionsPerBlock);
+        ValidatePendingTransactions(batch);
         Transaction reward = Transaction.CreateCoinbaseTransaction(author, MiningReward);
         var block = new Block
         {
@@ -74,9 +90,10 @@ public sealed class BlockChain
             Author = author,
             PreviousHash = blocks[^1].Hash,
             DifficultyAtMining = Difficulty,
-            Transactions = new[] { reward }.Concat(snapshot).ToArray()
+            Transactions = [reward, .. batch]
         };
         AppendBlock(block);
+        Mempool.RemoveConfirmed(batch.Count);
     }
 
     public decimal GetBalance(string address)
@@ -84,14 +101,14 @@ public sealed class BlockChain
         return balanceService.GetBalance(address, blocks);
     }
 
-    public decimal GetAvailableBalance(string address, IEnumerable<Transaction> pending)
+    public decimal GetAvailableBalance(string address)
     {
-        return balanceService.GetAvailableBalance(address, blocks, pending);
+        return balanceService.GetAvailableBalance(address, blocks, Mempool.PendingTransactions);
     }
 
     public void ValidatePendingTransactions(IEnumerable<Transaction> transactions)
     {
-        Transaction[] snapshot = transactions.ToArray();
+        IReadOnlyList<Transaction> snapshot = transactions as IReadOnlyList<Transaction> ?? transactions.ToArray();
         var ids = blocks.SelectMany(block => block.Transactions).Select(transaction => transaction.Id).ToHashSet();
         foreach (Transaction transaction in snapshot)
         {
@@ -233,6 +250,18 @@ public sealed class BlockChain
             catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or OverflowException)
             {
                 reasons.Add(exception.Message);
+            }
+
+            if (!block.IsMerkleRootValid()) reasons.Add("Invalid MerkleRoot");
+            try
+            {
+                if (block.FindCorruptedTransactions().Count != 0
+                    || new MerkleService().ComputeRootFromHashes(block.OriginalTransactionHashes) != block.MerkleRoot)
+                    reasons.Add("Transaction reference hashes do not match the block commitment");
+            }
+            catch (ArgumentException)
+            {
+                reasons.Add("Invalid transaction reference hashes");
             }
 
             if (block.Index != index)

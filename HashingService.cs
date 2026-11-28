@@ -27,7 +27,8 @@ public sealed class HashingService
         return JsonSerializer.Serialize(new
         {
             block.Index, block.TimeStamp, block.Data, block.PreviousHash,
-            block.DifficultyAtMining, block.Author, block.Transactions
+            block.DifficultyAtMining, block.Author, block.MerkleRoot,
+            TransactionCount = block.Transactions.Count
         });
     }
 

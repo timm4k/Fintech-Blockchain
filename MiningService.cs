@@ -20,10 +20,11 @@ public sealed class MiningService
         ArgumentOutOfRangeException.ThrowIfLessThan(block.DifficultyAtMining, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(block.DifficultyAtMining, 64);
         string hashPrefix = new('0', block.DifficultyAtMining);
+        block.PrepareMerkleTree();
         string blockData = hashingService.GetBlockData(block);
         MiningResult result = Mine(nonce => hashingService.ComputeHash(blockData, nonce),
             hashPrefix, reportProgress);
-        if (blockData != hashingService.GetBlockData(block))
+        if (blockData != hashingService.GetBlockData(block) || !block.IsMerkleRootValid())
         {
             throw new InvalidOperationException("Block contents changed during mining");
         }
@@ -46,6 +47,7 @@ public sealed class MiningService
         ArgumentOutOfRangeException.ThrowIfGreaterThan(workerCount, Math.Max(2, Environment.ProcessorCount));
         cancellationToken.ThrowIfCancellationRequested();
 
+        block.PrepareMerkleTree();
         string blockData = hashingService.GetBlockData(block);
         string prefix = new('0', block.DifficultyAtMining);
         MiningResult result = await Task.Run(
@@ -53,7 +55,7 @@ public sealed class MiningService
             cancellationToken).ConfigureAwait(false);
 
         cancellationToken.ThrowIfCancellationRequested();
-        if (blockData != hashingService.GetBlockData(block))
+        if (blockData != hashingService.GetBlockData(block) || !block.IsMerkleRootValid())
         {
             throw new InvalidOperationException("Block contents changed during mining");
         }
