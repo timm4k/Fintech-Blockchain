@@ -34,10 +34,22 @@ public sealed class WalletService(string directory)
             using var aes = new AesGcm(encryptionKey, TagSize);
             aes.Encrypt(nonce, plaintext, ciphertext, tag, Encoding.UTF8.GetBytes(wallet.Address));
             Directory.CreateDirectory(directory);
-            using var stream = new FileStream(GetPath(wallet.Address), FileMode.CreateNew, FileAccess.Write);
-            JsonSerializer.Serialize(stream, new EncryptedWallet(wallet.Address, salt, nonce, ciphertext, tag, name, wallet.PublicKey),
-                new JsonSerializerOptions { WriteIndented = true });
-            stream.Flush(flushToDisk: true);
+            string destination = GetPath(wallet.Address);
+            string temporary = destination + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write))
+                {
+                    JsonSerializer.Serialize(stream, new EncryptedWallet(wallet.Address, salt, nonce, ciphertext, tag, name, wallet.PublicKey),
+                        new JsonSerializerOptions { WriteIndented = true });
+                    stream.Flush(flushToDisk: true);
+                }
+                File.Move(temporary, destination);
+            }
+            finally
+            {
+                if (File.Exists(temporary)) File.Delete(temporary);
+            }
             return new WalletInfo(name, wallet.Address, wallet.PublicKey);
         }
         finally

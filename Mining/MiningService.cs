@@ -24,15 +24,7 @@ public sealed class MiningService
         string blockData = hashingService.GetBlockData(block);
         MiningResult result = Mine(nonce => hashingService.ComputeHash(blockData, nonce),
             hashPrefix, reportProgress);
-        if (blockData != hashingService.GetBlockData(block) || !block.IsMerkleRootValid())
-        {
-            throw new InvalidOperationException("Block contents changed during mining");
-        }
-
-        block.Nonce = result.Nonce;
-        block.Hash = result.Hash;
-        block.MiningAttempts = result.Attempts;
-        block.MiningDuration = result.Elapsed;
+        ApplyResult(block, blockData, result);
     }
 
     public async Task<MiningResult> MineBlockAsync(
@@ -55,6 +47,12 @@ public sealed class MiningService
             cancellationToken).ConfigureAwait(false);
 
         cancellationToken.ThrowIfCancellationRequested();
+        ApplyResult(block, blockData, result);
+        return result;
+    }
+
+    private void ApplyResult(Block block, string blockData, MiningResult result)
+    {
         if (blockData != hashingService.GetBlockData(block) || !block.IsMerkleRootValid())
         {
             throw new InvalidOperationException("Block contents changed during mining");
@@ -63,7 +61,6 @@ public sealed class MiningService
         block.Hash = result.Hash;
         block.MiningAttempts = result.Attempts;
         block.MiningDuration = result.Elapsed;
-        return result;
     }
 
     private MiningResult SearchBlock(
@@ -142,6 +139,8 @@ public sealed class MiningService
                 nextProgress = stopwatch.Elapsed + ProgressInterval;
             }
 
+            if (nonce >= long.MaxValue - 1)
+                throw new InvalidOperationException("Nonce range exhausted");
             nonce++;
         }
     }

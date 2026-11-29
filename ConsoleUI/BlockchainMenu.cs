@@ -29,24 +29,25 @@ public sealed class BlockchainMenu
             ConsoleStyle.Detail("State", $"Mempool: {chain.Mempool.Count} | Next block: {chain.Chain.Count}");
             ConsoleStyle.Detail("Mining", $"Reward: {chain.GetCurrentReward():0.########} BTC | Halving interval: {BlockChain.HalvingInterval}");
             Console.WriteLine();
-            ConsoleStyle.WriteLine("  WALLETS & TRANSFERS", ConsoleColor.Magenta);
+            ConsoleStyle.WriteLine("  WALLETS & TRANSFERS", ConsoleTone.Heading);
             Console.WriteLine("   1  Create wallet                2  Wallet balances");
             Console.WriteLine("   3  Add transaction              8  Wallet transaction history");
             Console.WriteLine();
-            ConsoleStyle.WriteLine("  BLOCKCHAIN & MEMPOOL", ConsoleColor.Magenta);
+            ConsoleStyle.WriteLine("  BLOCKCHAIN & MEMPOOL", ConsoleTone.Heading);
             Console.WriteLine("   4  Mine block                   5  Transaction history");
             Console.WriteLine("   6  Validate blockchain          7  Show blockchain");
             Console.WriteLine("   9  Show mempool");
             Console.WriteLine();
-            ConsoleStyle.WriteLine("  SECURITY & MERKLE", ConsoleColor.Magenta);
+            ConsoleStyle.WriteLine("  SECURITY & MERKLE", ConsoleTone.Heading);
             Console.WriteLine("  10  Resubmit confirmed transaction");
             Console.WriteLine("  11  Verify transaction Merkle proof");
             Console.WriteLine("  12  Merkle integrity (8 transactions)");
             Console.WriteLine("  13  Transaction verification center");
-            ConsoleStyle.WriteLine("  14  Security Audit", ConsoleColor.Yellow);
+            ConsoleStyle.WriteLine("  14  Security Audit", ConsoleTone.Highlight);
+            Console.WriteLine("  15  Find first error (audit copy)");
             Console.WriteLine();
             Console.WriteLine("   0  Exit");
-            ConsoleStyle.WriteLine(new string('=', 72), ConsoleColor.DarkMagenta);
+            ConsoleStyle.WriteLine(new string('=', 72), ConsoleTone.Border);
             Console.Write("Choose an option: ");
             string? option = Console.ReadLine()?.Trim();
             try
@@ -69,6 +70,7 @@ public sealed class BlockchainMenu
                     "12" => "MERKLE INTEGRITY DEMONSTRATION",
                     "13" => "TRANSACTION VERIFICATION CENTER",
                     "14" => "SECURITY AUDIT",
+                    "15" => "FIND FIRST INVALID BLOCK",
                     _ => null
                 };
                 if (heading is not null) PrintSection(heading);
@@ -119,8 +121,11 @@ public sealed class BlockchainMenu
                     case "14":
                         ShowSecurityAudit();
                         break;
+                    case "15":
+                        ShowValidationCopy();
+                        break;
                     default:
-                        Console.WriteLine("Choose a number from 0 to 14");
+                        Console.WriteLine("Choose a number from 0 to 15");
                         break;
                 }
             }
@@ -139,7 +144,7 @@ public sealed class BlockchainMenu
             catch (Exception exception) when (exception is ArgumentException or InvalidOperationException
                 or InvalidDataException or System.Text.Json.JsonException)
             {
-                ConsoleStyle.WriteLine($"Cannot complete operation: {exception.Message}", ConsoleColor.Yellow);
+                ConsoleStyle.WriteLine($"Cannot complete operation: {exception.Message}", ConsoleTone.Highlight);
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
@@ -160,18 +165,18 @@ public sealed class BlockchainMenu
         ConsoleStyle.Detail("Mode", "Isolated audit | Fresh keys, real signatures and Proof of Work");
         ConsoleStyle.Detail("Ledger", "Your wallets and main history are unchanged");
         Console.WriteLine();
-        ConsoleStyle.WriteLine("  PURPLE: scenario    BLUE: state    YELLOW: result / reason", ConsoleColor.Magenta);
+        ConsoleStyle.WriteLine("  PURPLE: scenario    BLUE: state    YELLOW: result / reason", ConsoleTone.Heading);
         IReadOnlyList<SecurityAuditResult> results = new SecurityAudit().Run();
         int passed = results.Count(result => result.Passed);
-        ConsoleStyle.Detail("Summary", $"{passed}/{results.Count} passed | Failed: {results.Count - passed}", ConsoleColor.Yellow);
+        ConsoleStyle.Detail("Summary", $"{passed}/{results.Count} passed | Failed: {results.Count - passed}", ConsoleTone.Highlight);
         foreach (SecurityAuditResult result in results)
         {
             ConsoleStyle.Heading(result.Scenario);
-            ConsoleStyle.Detail("Result", result.Passed ? "PASS - protection works" : "FAIL - review required", ConsoleColor.Yellow);
+            ConsoleStyle.Detail("Result", result.Passed ? "PASS - protection works" : "FAIL - review required", ConsoleTone.Highlight);
             foreach (string line in result.Evidence.Split('\n', StringSplitOptions.RemoveEmptyEntries))
             {
                 if (line.StartsWith("Rejected:", StringComparison.Ordinal))
-                    ConsoleStyle.Detail("Reason", line["Rejected:".Length..].Trim(), ConsoleColor.Yellow);
+                    ConsoleStyle.Detail("Reason", line["Rejected:".Length..].Trim(), ConsoleTone.Highlight);
                 else if (line.StartsWith("Blocks:", StringComparison.Ordinal))
                 {
                     foreach (string state in line.Split(" | "))
@@ -182,9 +187,9 @@ public sealed class BlockchainMenu
         }
         ConsoleStyle.Heading("AUDIT REPORT");
         ConsoleStyle.Detail("Total", results.Count.ToString());
-        ConsoleStyle.Detail("Passed", passed.ToString(), ConsoleColor.Yellow);
-        ConsoleStyle.Detail("Failed", (results.Count - passed).ToString(), ConsoleColor.Yellow);
-        ConsoleStyle.WriteLine(new string('=', 72), ConsoleColor.DarkMagenta);
+        ConsoleStyle.Detail("Passed", passed.ToString(), ConsoleTone.Highlight);
+        ConsoleStyle.Detail("Failed", (results.Count - passed).ToString(), ConsoleTone.Highlight);
+        ConsoleStyle.WriteLine(new string('=', 72), ConsoleTone.Border);
     }
 
     private static void PrintSection(string title)
@@ -476,8 +481,8 @@ public sealed class BlockchainMenu
     private static void DisplayVerification(TransactionVerificationResult result)
     {
         Console.WriteLine($"Transaction ID: {result.TransactionId}");
-        ConsoleStyle.WriteLine($"Verification: {(result.IsValid ? "Valid" : "Invalid")}", ConsoleColor.Yellow);
-        ConsoleStyle.Detail("Reason", result.Reason, ConsoleColor.Yellow);
+        ConsoleStyle.WriteLine($"Verification: {(result.IsValid ? "Valid" : "Invalid")}", ConsoleTone.Highlight);
+        ConsoleStyle.Detail("Reason", result.Reason, ConsoleTone.Highlight);
     }
 
     private void ShowVerificationReport()
@@ -527,7 +532,7 @@ public sealed class BlockchainMenu
     private void ReportMempoolRemovals()
     {
         IReadOnlyList<string> reasons = chain.Mempool.TakeRemovalReasons();
-        foreach (string reason in reasons) ConsoleStyle.Detail("Removed", reason, ConsoleColor.Yellow);
+        foreach (string reason in reasons) ConsoleStyle.Detail("Removed", reason, ConsoleTone.Highlight);
         if (reasons.Count > 0) hasUnsavedChanges = true;
     }
 
@@ -541,10 +546,51 @@ public sealed class BlockchainMenu
 
     private void ShowValidation()
     {
-        InvalidBlockResult? invalid = chain.FindFirstInvalidBlock();
-        Console.WriteLine($"Blockchain is valid: {invalid is null}");
-        if (invalid is not null)
-            Console.WriteLine($"Block: {invalid.Index} | Reason: {invalid.Reason}");
+        display.DisplayValidationResult(chain.FindFirstInvalidBlock(), chain.Chain.Count);
+    }
+
+    private void ShowValidationCopy()
+    {
+        ConsoleStyle.Detail("Mode", "Only an audit copy is modified; main history is retained");
+        ConsoleStyle.Detail("Blocks", $"Available indices: 0..{chain.Chain.Count - 1}");
+        if (!int.TryParse(ReadRequired("Block index: "), out int index))
+            throw new ArgumentException("Enter a valid block index");
+        Block block = chain.FindBlockByIndex(index) ?? throw new ArgumentException("Block not found");
+        Console.WriteLine("1 - Change transaction amount");
+        Console.WriteLine("2 - Change PreviousHash");
+        Block modified;
+        switch (ReadRequired("Change: "))
+        {
+            case "1":
+                if (block.Transactions.Count == 0) throw new ArgumentException("This block contains no transactions");
+                for (int position = 0; position < block.Transactions.Count; position++)
+                    Console.WriteLine($"[{position + 1}] {block.Transactions[position].Id} | {block.Transactions[position].Amount} BTC");
+                if (!int.TryParse(ReadRequired("Transaction number: "), out int number)
+                    || number < 1 || number > block.Transactions.Count)
+                    throw new ArgumentException("Choose a listed transaction number");
+                if (!decimal.TryParse(ReadRequired("New amount in BTC: ").Replace(',', '.'),
+                    NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out decimal amount))
+                    throw new ArgumentException("Enter a numeric BTC amount");
+                Transaction[] transactions = block.Transactions.ToArray();
+                Transaction original = transactions[number - 1];
+                if (amount == original.Amount) throw new ArgumentException("Enter a different amount");
+                transactions[number - 1] = original with { Amount = amount };
+                modified = block with { Transactions = transactions };
+                ConsoleStyle.Detail("Changed", $"Transaction: {original.Id} | Amount: {original.Amount} -> {amount} BTC");
+                break;
+            case "2":
+                string previous = ReadRequired("New PreviousHash: ");
+                if (previous == block.PreviousHash) throw new ArgumentException("Enter a different hash");
+                modified = block with { PreviousHash = previous };
+                break;
+            default: throw new ArgumentException("Choose change 1 or 2");
+        }
+        Block[] copy = chain.Chain.ToArray();
+        copy[index] = modified;
+        ConsoleStyle.Heading("AUDIT COPY RESULT");
+        display.DisplayValidationResult(new BlockchainValidator().FindFirstInvalidBlock(copy), copy.Length);
+        ConsoleStyle.Heading("ORIGINAL HISTORY");
+        display.DisplayValidationResult(chain.FindFirstInvalidBlock(), chain.Chain.Count);
     }
 
     private void ShowWalletHistory()

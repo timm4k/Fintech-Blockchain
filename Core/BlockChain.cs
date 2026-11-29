@@ -5,7 +5,8 @@ public sealed class BlockChain
     public const int HalvingInterval = 5;
     private const long InitialRewardSatoshis = 5_000_000_000;
     private const decimal SatoshisPerBitcoin = 100_000_000m;
-    public int MaxTransactionsPerBlock => 7;
+    internal const int TransactionLimit = 7;
+    public int MaxTransactionsPerBlock => TransactionLimit;
     public Mempool Mempool { get; } = new();
     private readonly List<Block> blocks = [];
     private readonly HashingService hashingService = new();
@@ -105,7 +106,7 @@ public sealed class BlockChain
         return GetRewardForBlock(blocks.Count);
     }
 
-    private static decimal GetRewardForBlock(int blockIndex)
+    internal static decimal GetRewardForBlock(int blockIndex)
     {
         if (blockIndex <= 0) return 0m;
         int halvings = (blockIndex - 1) / HalvingInterval;
@@ -169,26 +170,6 @@ public sealed class BlockChain
         balanceService.ValidateSpending(snapshot, blocks);
     }
 
-    private void ValidateBlockEconomics(Block block, IEnumerable<Block> previousBlocks)
-    {
-        if (block.Index == 0)
-        {
-            if (block.Transactions.Count != 0) throw new InvalidOperationException("Genesis must not create funds");
-            return;
-        }
-        if (block.Transactions.Count > MaxTransactionsPerBlock + 1)
-            throw new InvalidOperationException($"A block may contain at most {MaxTransactionsPerBlock} transfers and one mining reward");
-        if (block.Transactions.Count == 0 || !block.Transactions[0].IsCoinbase
-            || block.Transactions.Count(transaction => transaction.IsCoinbase) != 1)
-            throw new InvalidOperationException("Each block must start with exactly one mining reward");
-        Transaction reward = block.Transactions[0];
-        decimal expectedReward = GetRewardForBlock(block.Index);
-        if (reward.To != block.Author || reward.Amount != expectedReward)
-            throw new InvalidOperationException(
-                $"Invalid mining reward for block {block.Index} | Expected: {expectedReward:0.########} BTC | Actual: {reward.Amount:0.########} BTC");
-        balanceService.ValidateSpending(block.Transactions.Skip(1), previousBlocks);
-    }
-
     private void AppendBlock(Block block)
     {
         miningService.MineBlock(block, reportProgress);
@@ -199,20 +180,12 @@ public sealed class BlockChain
     public static BlockChain Restore(IReadOnlyList<Block> savedBlocks, int difficulty,
         int adjustmentInterval, TimeSpan targetBlockTime, Action<long, TimeSpan>? reportProgress = null)
     {
-        if (savedBlocks.Count == 0) throw new ArgumentException("Stored chain has no genesis block");
+        ArgumentNullException.ThrowIfNull(savedBlocks);
         var chain = new BlockChain(difficulty, reportProgress, adjustmentInterval, targetBlockTime, false);
-        foreach (Block block in savedBlocks)
-        {
-            if (block is null || string.IsNullOrWhiteSpace(block.Hash)
-                || string.IsNullOrWhiteSpace(block.PreviousHash)
-                || string.IsNullOrWhiteSpace(block.Author) || block.Data is null
-                || block.TimeStamp.Kind != DateTimeKind.Utc)
-                throw new InvalidDataException("Stored block has missing or invalid fields");
-        }
         chain.blocks.AddRange(savedBlocks);
         InvalidBlockResult? invalid = chain.FindFirstInvalidBlock();
         if (invalid is not null)
-            throw new InvalidDataException($"Stored block {invalid.Index}: {invalid.Reason}");
+            throw new InvalidDataException($"Stored {invalid}");
         return chain;
     }
 
@@ -270,79 +243,7 @@ public sealed class BlockChain
         return results;
     }
 
-    public InvalidBlockResult? FindFirstInvalidBlock()
-    {
-        var transactionIds = new HashSet<Guid>();
-        for (int index = 0; index < blocks.Count; index++)
-        {
-            Block block = blocks[index];
-            if (string.IsNullOrWhiteSpace(block.Hash) || string.IsNullOrWhiteSpace(block.PreviousHash)
-                || !WalletService.IsValidAddress(block.Author) || block.TimeStamp.Kind != DateTimeKind.Utc
-                || block.Transactions.Any(transaction => transaction is null))
-                return new InvalidBlockResult(index, "Block contains missing or invalid fields");
-            string expectedPreviousHash = index == 0 ? "0" : blocks[index - 1].Hash;
-            List<string> reasons = [];
-            foreach (Transaction transaction in block.Transactions)
-            {
-                try
-                {
-                    TransactionService.Validate(transaction);
-                    if (!transactionIds.Add(transaction.Id)) reasons.Add("Duplicate transaction ID");
-                }
-                catch (ArgumentException exception)
-                {
-                    reasons.Add($"Invalid transaction: {exception.Message}");
-                }
-            }
-
-            try
-            {
-                ValidateBlockEconomics(block, blocks.Take(index));
-            }
-            catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or OverflowException)
-            {
-                reasons.Add(exception.Message);
-            }
-
-            if (!block.IsMerkleRootValid()) reasons.Add("Invalid MerkleRoot");
-            try
-            {
-                if (block.FindCorruptedTransactions().Count != 0
-                    || new MerkleService().ComputeRootFromHashes(block.OriginalTransactionHashes) != block.MerkleRoot)
-                    reasons.Add("Transaction reference hashes do not match the block commitment");
-            }
-            catch (ArgumentException)
-            {
-                reasons.Add("Invalid transaction reference hashes");
-            }
-
-            if (block.Index != index)
-            {
-                reasons.Add("Incorrect block index");
-            }
-            bool validDifficulty = block.DifficultyAtMining is >= 1 and <= 64;
-            if (validDifficulty && block.Hash != hashingService.ComputeHash(block))
-            {
-                reasons.Add("Incorrect Hash");
-            }
-            if (block.PreviousHash != expectedPreviousHash)
-            {
-                reasons.Add("Broken PreviousHash");
-            }
-            if (!validDifficulty ||
-                !block.Hash.StartsWith(new string('0', block.DifficultyAtMining), StringComparison.Ordinal))
-            {
-                reasons.Add("Invalid Proof of Work");
-            }
-
-            if (reasons.Count > 0)
-            {
-                return new InvalidBlockResult(index, string.Join(" | ", reasons));
-            }
-        }
-
-        return null;
-    }
+    public InvalidBlockResult? FindFirstInvalidBlock() => new BlockchainValidator().FindFirstInvalidBlock(blocks);
 
     public bool IsValid()
     {

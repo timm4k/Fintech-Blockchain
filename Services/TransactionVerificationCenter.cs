@@ -1,7 +1,5 @@
 namespace FintechBlockchain;
 
-public sealed record TransactionVerificationResult(Guid TransactionId, bool IsValid, string Reason);
-
 public sealed class TransactionVerificationCenter
 {
     private readonly Dictionary<Guid, Transaction> reviewed = new();

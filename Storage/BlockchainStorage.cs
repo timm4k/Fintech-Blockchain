@@ -12,10 +12,7 @@ public sealed class BlockchainStorage(string path)
         using FileStream stream = File.OpenRead(path);
         StoredLedger ledger = JsonSerializer.Deserialize<StoredLedger>(stream, Options)
             ?? throw new InvalidDataException("Storage is empty");
-        if (ledger.Blocks is null || ledger.Blocks.Any(block => block is null))
-            throw new InvalidDataException("Storage requires blocks");
-        if (ledger.Blocks.Any(block => string.IsNullOrEmpty(block.MerkleRoot)))
-            throw new InvalidDataException("Stored ledger uses the old block format without MerkleRoot, start a new ledger");
+        if (ledger.Blocks is null) throw new InvalidDataException("Storage requires blocks");
         BlockChain chain = BlockChain.Restore(ledger.Blocks, ledger.Difficulty,
             ledger.AdjustmentInterval, ledger.TargetBlockTime, reportProgress);
         foreach (Transaction? transaction in ledger.Pending ?? [])
@@ -33,7 +30,7 @@ public sealed class BlockchainStorage(string path)
     {
         InvalidBlockResult? invalid = chain.FindFirstInvalidBlock();
         if (invalid is not null)
-            throw new InvalidOperationException($"Cannot save block {invalid.Index}: {invalid.Reason}");
+            throw new InvalidOperationException($"Cannot save {invalid}");
         IReadOnlyList<MempoolEntry> entries = chain.Mempool.Entries;
         Transaction[] pending = entries.Select(entry => entry.Transaction).ToArray();
         chain.ValidatePendingTransactions(pending);

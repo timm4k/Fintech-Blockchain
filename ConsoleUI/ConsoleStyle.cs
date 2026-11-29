@@ -1,24 +1,42 @@
 namespace FintechBlockchain;
 
+public enum ConsoleTone
+{
+    Normal,
+    Heading,
+    Border,
+    Information,
+    Highlight
+}
+
 public static class ConsoleStyle
 {
-    public static void WriteLine(string text, ConsoleColor color = ConsoleColor.Gray)
+    private static ConsoleColor GetColor(ConsoleTone tone) => tone switch
+    {
+        ConsoleTone.Heading => ConsoleColor.Magenta,
+        ConsoleTone.Border => ConsoleColor.DarkMagenta,
+        ConsoleTone.Information => ConsoleColor.Blue,
+        ConsoleTone.Highlight => ConsoleColor.Yellow,
+        _ => ConsoleColor.Gray
+    };
+
+    public static void WriteLine(string text, ConsoleTone tone = ConsoleTone.Normal)
     {
         if (Console.IsOutputRedirected) { Console.WriteLine(text); return; }
         ConsoleColor previous = Console.ForegroundColor;
-        try { Console.ForegroundColor = color; Console.WriteLine(text); }
+        try { Console.ForegroundColor = GetColor(tone); Console.WriteLine(text); }
         finally { Console.ForegroundColor = previous; }
     }
 
     public static void Heading(string text)
     {
         Console.WriteLine();
-        WriteLine(new string('=', 72), ConsoleColor.DarkMagenta);
-        WriteLine($"  {text}", ConsoleColor.Magenta);
-        WriteLine(new string('-', 72), ConsoleColor.DarkMagenta);
+        WriteLine(new string('=', 72), ConsoleTone.Border);
+        WriteLine($"  {text}", ConsoleTone.Heading);
+        WriteLine(new string('-', 72), ConsoleTone.Border);
     }
 
-    public static void Detail(string label, string value, ConsoleColor color = ConsoleColor.Blue)
+    public static void Detail(string label, string value, ConsoleTone tone = ConsoleTone.Information)
     {
         string prefix = $"  {label,-12}";
         int width = 72;
@@ -30,10 +48,10 @@ public static class ConsoleStyle
         {
             int split = remaining.LastIndexOf(' ', available - 1, available);
             if (split <= 0) split = available;
-            WriteLine(prefix + remaining[..split], color);
+            WriteLine(prefix + remaining[..split], tone);
             remaining = remaining[split..].TrimStart();
             prefix = new string(' ', prefix.Length);
         }
-        WriteLine(prefix + remaining, color);
+        WriteLine(prefix + remaining, tone);
     }
 }

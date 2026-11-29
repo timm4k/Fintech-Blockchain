@@ -2,6 +2,21 @@ namespace FintechBlockchain;
 
 public sealed class BlockChainDisplayService
 {
+    public void DisplayValidationResult(InvalidBlockResult? invalid, int count)
+    {
+        ConsoleStyle.WriteLine($"Blockchain is valid: {invalid is null}", ConsoleTone.Highlight);
+        ConsoleStyle.Detail("Scope", $"Checked from genesis | Blocks in input: {count}");
+        if (invalid is null)
+        {
+            ConsoleStyle.Detail("Result", "All blocks passed validation", ConsoleTone.Highlight);
+            return;
+        }
+        ConsoleStyle.Detail("First error", $"Block: {invalid.Index}", ConsoleTone.Highlight);
+        ConsoleStyle.Detail("Reason", invalid.Reason, ConsoleTone.Highlight);
+        ConsoleStyle.Detail("Transaction", invalid.TransactionId?.ToString() ?? "Not identifiable / block-level error");
+        ConsoleStyle.Detail("Scan", "Stopped at the first invalid block");
+    }
+
     public void DisplayChain(BlockChain blockchain)
     {
         Console.WriteLine($"BLOCKCHAIN | Next difficulty: {blockchain.Difficulty} | Blocks: {blockchain.Chain.Count} | Genesis included");
