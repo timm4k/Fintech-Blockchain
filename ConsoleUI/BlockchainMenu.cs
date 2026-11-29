@@ -3,7 +3,7 @@ using System.Security.Cryptography;
 
 namespace FintechBlockchain;
 
-public sealed class BlockchainMenu
+public sealed class BlockchainMenu : IDisposable
 {
     private readonly BlockchainStorage storage;
     private readonly WalletService wallets;
@@ -12,12 +12,25 @@ public sealed class BlockchainMenu
     private readonly TransactionVerificationCenter verification = new();
     private readonly BlockChain chain;
     private bool hasUnsavedChanges;
+    private readonly P2pService network = new();
+    private DateTime nextSynchronization = DateTime.MinValue;
+    public void Dispose() => network.Dispose();
 
     public BlockchainMenu(BlockchainStorage storage, WalletService wallets)
     {
         this.storage = storage;
         this.wallets = wallets;
         chain = storage.Load(display.DisplayMiningProgress);
+        network.PublishChain(chain.Chain);
+    }
+
+    public void StartNetwork(int port, int peerPort)
+    {
+        if (port == peerPort) throw new ArgumentException("Node and peer must use different ports");
+        network.Start(port);
+        network.AddPeer(LocalPeerAddress.Get(), peerPort);
+        ConsoleStyle.Detail("Listening", $"Port {port}");
+        ConsoleStyle.Detail("Peer", $"Port {peerPort}");
     }
 
     public void Run()
@@ -46,12 +59,15 @@ public sealed class BlockchainMenu
             ConsoleStyle.WriteLine("  14  Security Audit", ConsoleTone.Highlight);
             Console.WriteLine("  15  Find first error (audit copy)");
             Console.WriteLine();
+            Console.WriteLine("  16  P2P network");
             Console.WriteLine("   0  Exit");
             ConsoleStyle.WriteLine(new string('=', 72), ConsoleTone.Border);
             Console.Write("Choose an option: ");
-            string? option = Console.ReadLine()?.Trim();
+            string? option = null;
             try
             {
+                option = ReadMenuOption();
+                ProcessIncomingBlocks();
                 ReportMempoolRemovals();
                 SaveChanges();
                 string? heading = option switch
@@ -124,8 +140,11 @@ public sealed class BlockchainMenu
                     case "15":
                         ShowValidationCopy();
                         break;
+                    case "16":
+                        ShowNetwork();
+                        break;
                     default:
-                        Console.WriteLine("Choose a number from 0 to 15");
+                        Console.WriteLine("Choose a number from 0 to 16");
                         break;
                 }
             }
@@ -136,6 +155,10 @@ public sealed class BlockchainMenu
             catch (AuthenticationTagMismatchException)
             {
                 Console.WriteLine("Cannot decrypt wallet: password does not match or encrypted data has changed");
+            }
+            catch (System.Net.Sockets.SocketException exception)
+            {
+                ConsoleStyle.Detail("Network", $"Socket error: {exception.SocketErrorCode}", ConsoleTone.Highlight);
             }
             catch (CryptographicException exception)
             {
@@ -158,6 +181,99 @@ public sealed class BlockchainMenu
                 ReportMempoolRemovals();
             }
         }
+    }
+
+    private string? ReadMenuOption()
+    {
+        Task<string?> input = Task.Run(Console.ReadLine);
+        DateTime retryAfter = DateTime.MinValue;
+        while (!input.Wait(100))
+        {
+            if (DateTime.UtcNow < retryAfter) continue;
+            try
+            {
+                if (hasUnsavedChanges) SaveChanges();
+                ProcessIncomingBlocks();
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                ConsoleStyle.Detail("Storage", exception.Message, ConsoleTone.Highlight);
+                retryAfter = DateTime.UtcNow.AddSeconds(2);
+            }
+        }
+        return input.GetAwaiter().GetResult()?.Trim();
+    }
+
+    private void ProcessIncomingBlocks()
+    {
+        bool advanced = false;
+        while (network.TryReadBlock(out Block? block))
+        {
+            if (block is null) continue;
+            if (chain.TryAddBlock(block, out string reason))
+            {
+                hasUnsavedChanges = true;
+                network.PublishChain(chain.Chain);
+                advanced = true;
+                SaveChanges();
+                network.BroadcastBlock(block).GetAwaiter().GetResult();
+            }
+            ConsoleStyle.Detail("Peer block", $"{block.Index}: {reason}", ConsoleTone.Highlight);
+        }
+        if (advanced || DateTime.UtcNow >= nextSynchronization)
+        {
+            network.Synchronize(chain.Chain.Count, chain.Chain[0].Hash, chain.Chain[^1].Hash);
+            nextSynchronization = DateTime.UtcNow.AddSeconds(2);
+        }
+        while (network.TryReadNotice(out string? notice))
+            if (notice is not null) ConsoleStyle.Detail("Network", notice);
+    }
+
+    private void ShowNetwork()
+    {
+        ConsoleStyle.Heading("P2P NETWORK");
+        ConsoleStyle.Detail("Listener", network.Port is int activePort ? $"Port {activePort}" : "Stopped");
+        ConsoleStyle.Detail("Neighbors", network.Peers.Count.ToString());
+        foreach (var peer in network.Peers)
+            ConsoleStyle.Detail("Peer", $"Port {peer.Port} | {network.GetPeerStatus(peer)}");
+        ConsoleStyle.Detail("Blocks", chain.Chain.Count.ToString());
+        ConsoleStyle.Detail("Last index", chain.Chain[^1].Index.ToString());
+        ConsoleStyle.Detail("Last hash", chain.Chain[^1].Hash, wrap: false);
+        if (network.Port is null) Console.WriteLine("1 - Start local listener");
+        Console.WriteLine("2 - Add peer");
+        Console.WriteLine("3 - Rebroadcast block by index");
+        Console.WriteLine("4 - Show my wallet addresses and balances");
+        Console.WriteLine("0 - Back");
+        switch (ReadRequired("Network option: "))
+        {
+            case "1":
+                if (!int.TryParse(ReadRequired("Listen port: "), out int port)) throw new ArgumentException("Invalid port");
+                network.Start(port);
+                ConsoleStyle.Detail("Listening", $"Port {network.Port}");
+                break;
+            case "2":
+                string address = PasswordInput.Read("Peer IP (hidden): ").Trim();
+                if (!int.TryParse(ReadRequired("Peer port: "), out int peerPort)) throw new ArgumentException("Invalid port");
+                network.AddPeer(address, peerPort);
+                break;
+            case "3":
+                if (!int.TryParse(ReadRequired("Block index to broadcast: "), out int index)) throw new ArgumentException("Invalid index");
+                Block block = chain.FindBlockByIndex(index) ?? throw new ArgumentException("Block not found");
+                network.BroadcastBlock(block).GetAwaiter().GetResult();
+                ConsoleStyle.Detail("Broadcast", $"Block {index}");
+                break;
+            case "4":
+                foreach (WalletInfo wallet in wallets.ListWallets())
+                {
+                    ConsoleStyle.Detail("Wallet", wallet.Name);
+                    ConsoleStyle.Detail("Address", wallet.Address, wrap: false);
+                    ConsoleStyle.Detail("Balance", $"{chain.GetBalance(wallet.Address):0.########} BTC");
+                }
+                break;
+            case "0": break;
+            default: throw new ArgumentException("Choose a listed network option");
+        }
+        ProcessIncomingBlocks();
     }
 
     private static void ShowSecurityAudit()
@@ -290,10 +406,12 @@ public sealed class BlockchainMenu
         DisplayWalletList(list);
         string author = SelectWalletAddress(list, "Miner name or number: ");
         Console.WriteLine($"Mining block | Transfers: {Math.Min(chain.Mempool.Count, chain.MaxTransactionsPerBlock)} | Reward: {chain.GetCurrentReward():0.########} BTC");
-        chain.MinePending(author);
+        Block mined = chain.MinePending(author);
         hasUnsavedChanges = true;
         SaveChanges();
-        Block block = chain.Chain[^1];
+        network.PublishChain(chain.Chain);
+        network.BroadcastBlock(mined).GetAwaiter().GetResult();
+        Block block = mined;
         PrintSection("BLOCK MINED");
         Console.WriteLine($"  Block:              {block.Index}");
         Console.WriteLine($"  Transfers:          {block.Transactions.Count - 1} / {chain.MaxTransactionsPerBlock}");

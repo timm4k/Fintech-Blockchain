@@ -114,7 +114,7 @@ public sealed class BlockChain
         return (InitialRewardSatoshis >> halvings) / SatoshisPerBitcoin;
     }
 
-    public void MinePending(string author)
+    public Block MinePending(string author)
     {
         IReadOnlyList<Transaction> batch = Mempool.Peek(MaxTransactionsPerBlock);
         WalletService.RequireAddress(author);
@@ -133,6 +133,37 @@ public sealed class BlockChain
         };
         AppendBlock(block);
         Mempool.RemoveConfirmed(batch);
+        return block;
+    }
+
+    public bool TryAddBlock(Block block, out string reason)
+    {
+        ArgumentNullException.ThrowIfNull(block);
+        if (block.Index != blocks.Count || block.PreviousHash != blocks[^1].Hash)
+        { reason = "Block does not extend the current tip (duplicate, fork or missing history)"; return false; }
+        if (block.DifficultyAtMining != Difficulty)
+        { reason = "Block difficulty does not match the expected next difficulty"; return false; }
+        InvalidBlockResult? invalid = new BlockchainValidator().FindFirstInvalidBlock(blocks.Append(block).ToArray());
+        if (invalid is not null) { reason = invalid.ToString(); return false; }
+        blocks.Add(block);
+        if (block.Index % AdjustmentInterval == 0) AdjustDifficulty();
+        Mempool.RemoveConfirmed(block.Transactions);
+        var retained = new List<Transaction>();
+        foreach (Transaction transaction in Mempool.PendingTransactions)
+        {
+            try
+            {
+                balanceService.ValidateSpending(retained.Append(transaction), blocks);
+                retained.Add(transaction);
+            }
+            catch (Exception exception) when (exception is InvalidOperationException or OverflowException)
+            {
+                Mempool.RemoveConfirmed([transaction]);
+                Mempool.RecordRemoval(transaction.Id, "New confirmed block invalidated pending spending: " + exception.Message);
+            }
+        }
+        reason = "Block accepted";
+        return true;
     }
 
     public decimal GetBalance(string address)
@@ -191,8 +222,9 @@ public sealed class BlockChain
 
     private void AdjustDifficulty()
     {
-        double averageTicks = blocks.TakeLast(AdjustmentInterval)
-            .Average(block => (double)block.MiningDuration.Ticks);
+        int start = Math.Max(0, blocks.Count - 1 - AdjustmentInterval);
+        double averageTicks = (blocks[^1].TimeStamp - blocks[start].TimeStamp).Ticks
+            / (double)(blocks.Count - 1 - start);
 
         if (averageTicks < TargetBlockTime.Ticks / 2.0)
         {

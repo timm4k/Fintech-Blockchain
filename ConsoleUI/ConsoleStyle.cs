@@ -36,9 +36,10 @@ public static class ConsoleStyle
         WriteLine(new string('-', 72), ConsoleTone.Border);
     }
 
-    public static void Detail(string label, string value, ConsoleTone tone = ConsoleTone.Information)
+    public static void Detail(string label, string value, ConsoleTone tone = ConsoleTone.Information, bool wrap = true)
     {
         string prefix = $"  {label,-12}";
+        if (!wrap) { WriteLine(prefix + value, tone); return; }
         int width = 72;
         if (!Console.IsOutputRedirected)
             width = Math.Clamp(Console.WindowWidth - 1, 40, 100);
