@@ -24,7 +24,7 @@ public sealed class MerkleDemo
         Block block = chain.Chain[^1];
         string originalRoot = block.MerkleRoot;
         Console.WriteLine("ISOLATED DEMONSTRATION | Real signatures and Proof of Work");
-        Console.WriteLine($"Funding reward: {BlockChain.MiningReward} BTC | Transfers: 7 | Coinbase: 1 | Total: {block.Transactions.Count}");
+        Console.WriteLine($"Funding reward: {chain.Chain[1].Transactions[0].Amount:0.########} BTC | Transfers: 7 | Coinbase: 1 | Total: {block.Transactions.Count}");
         Console.WriteLine($"Block hash: {block.Hash}");
         Console.WriteLine($"Original MerkleRoot: {originalRoot}");
         Console.WriteLine();

@@ -27,6 +27,7 @@ public sealed class BlockchainMenu
             Console.WriteLine();
             Console.WriteLine(new string('=', 66));
             Console.WriteLine($"  BLOCKCHAIN MENU                         Mempool: {chain.Mempool.Count}");
+            Console.WriteLine($"  Next block: {chain.Chain.Count} | Reward: {chain.GetCurrentReward():0.########} BTC | Halving: {BlockChain.HalvingInterval}");
             Console.WriteLine(new string('-', 66));
             Console.WriteLine("  1 - Create wallet            6 - Validate blockchain");
             Console.WriteLine("  2 - Show wallet balances     7 - Show blockchain");
@@ -164,7 +165,7 @@ public sealed class BlockchainMenu
     private void ShowWallets()
     {
         IReadOnlyList<WalletInfo> list = wallets.ListWallets();
-        Console.WriteLine($"BALANCES (BTC) | Mining reward: {BlockChain.MiningReward}");
+        Console.WriteLine($"BALANCES (BTC) | Next block reward: {chain.GetCurrentReward():0.########}");
         if (list.Count == 0)
         {
             Console.WriteLine("No wallets");
@@ -237,7 +238,7 @@ public sealed class BlockchainMenu
         if (list.Count == 0) throw new InvalidOperationException("Create a wallet first");
         DisplayWalletList(list);
         string author = SelectWalletAddress(list, "Miner name or number: ");
-        Console.WriteLine($"Mining block | Transfers: {Math.Min(chain.Mempool.Count, chain.MaxTransactionsPerBlock)} | Reward: {BlockChain.MiningReward} BTC");
+        Console.WriteLine($"Mining block | Transfers: {Math.Min(chain.Mempool.Count, chain.MaxTransactionsPerBlock)} | Reward: {chain.GetCurrentReward():0.########} BTC");
         chain.MinePending(author);
         hasUnsavedChanges = true;
         SaveChanges();
@@ -248,7 +249,8 @@ public sealed class BlockchainMenu
         Console.WriteLine($"  MerkleRoot:         {block.MerkleRoot}");
         Console.WriteLine($"  Merkle integrity:   {(block.IsMerkleRootValid() ? "Valid" : "Invalid")}");
         Console.WriteLine($"  Miner:              {DisplayText.Shorten(author)}");
-        Console.WriteLine($"  Coinbase reward:    {BlockChain.MiningReward} BTC");
+        Console.WriteLine($"  Coinbase reward:    {block.Transactions[0].Amount:0.########} BTC");
+        Console.WriteLine($"  Next block reward:  {chain.GetCurrentReward():0.########} BTC");
         Console.WriteLine($"  Attempts:           {block.MiningAttempts}");
         Console.WriteLine($"  Mining time:        {block.MiningDuration.TotalMilliseconds:F3} ms");
         Console.WriteLine($"  Mempool remaining:  {chain.Mempool.Count}");

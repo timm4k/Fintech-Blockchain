@@ -5,6 +5,7 @@ public sealed class BlockChainDisplayService
     public void DisplayChain(BlockChain blockchain)
     {
         Console.WriteLine($"BLOCKCHAIN | Next difficulty: {blockchain.Difficulty} | Blocks: {blockchain.Chain.Count} | Genesis included");
+        Console.WriteLine($"Next block reward: {blockchain.GetCurrentReward():0.########} BTC | Halving interval: {BlockChain.HalvingInterval} mined blocks");
         Console.WriteLine();
 
         foreach (Block block in blockchain.Chain)

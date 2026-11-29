@@ -2,7 +2,9 @@ namespace FintechBlockchain;
 
 public sealed class BlockChain
 {
-    public const decimal MiningReward = 50m;
+    public const int HalvingInterval = 5;
+    private const long InitialRewardSatoshis = 5_000_000_000;
+    private const decimal SatoshisPerBitcoin = 100_000_000m;
     public int MaxTransactionsPerBlock => 7;
     public Mempool Mempool { get; } = new();
     private readonly List<Block> blocks = [];
@@ -75,13 +77,26 @@ public sealed class BlockChain
         Mempool.AddTransaction(transaction);
     }
 
+    public decimal GetCurrentReward()
+    {
+        return GetRewardForBlock(blocks.Count);
+    }
+
+    private static decimal GetRewardForBlock(int blockIndex)
+    {
+        if (blockIndex <= 0) return 0m;
+        int halvings = (blockIndex - 1) / HalvingInterval;
+        if (halvings >= 63) return 0m;
+        return (InitialRewardSatoshis >> halvings) / SatoshisPerBitcoin;
+    }
+
     public void MinePending(string author)
     {
         IReadOnlyList<Transaction> batch = Mempool.Peek(MaxTransactionsPerBlock);
         WalletService.RequireAddress(author);
         if (!IsValid()) throw new InvalidOperationException("Cannot mine a block on an invalid blockchain");
         ValidatePendingTransactions(batch);
-        Transaction reward = Transaction.CreateCoinbaseTransaction(author, MiningReward);
+        Transaction reward = Transaction.CreateCoinbaseTransaction(author, GetCurrentReward());
         var block = new Block
         {
             Index = blocks.Count,
@@ -142,8 +157,10 @@ public sealed class BlockChain
             || block.Transactions.Count(transaction => transaction.IsCoinbase) != 1)
             throw new InvalidOperationException("Each block must start with exactly one mining reward");
         Transaction reward = block.Transactions[0];
-        if (reward.To != block.Author || reward.Amount != MiningReward)
-            throw new InvalidOperationException("Mining reward must match the miner address and allowed amount");
+        decimal expectedReward = GetRewardForBlock(block.Index);
+        if (reward.To != block.Author || reward.Amount != expectedReward)
+            throw new InvalidOperationException(
+                $"Invalid mining reward for block {block.Index} | Expected: {expectedReward:0.########} BTC | Actual: {reward.Amount:0.########} BTC");
         balanceService.ValidateSpending(block.Transactions.Skip(1), previousBlocks);
     }
 

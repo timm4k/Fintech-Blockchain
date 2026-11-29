@@ -27,7 +27,7 @@ public sealed class TransactionService
     {
         ArgumentNullException.ThrowIfNull(transaction);
         WalletService.RequireAddress(transaction.To);
-        ValidateAmount(transaction.Amount);
+        ValidateAmount(transaction.Amount, allowZero: transaction.IsCoinbase);
         if (transaction.Asset != "BTC") throw new ArgumentException("Only BTC transactions are supported");
         if (transaction.Id == Guid.Empty || transaction.TimeStamp.Kind != DateTimeKind.Utc)
             throw new ArgumentException("Transaction requires an ID and a UTC timestamp");
@@ -45,9 +45,11 @@ public sealed class TransactionService
         if (signatureError is not null) throw new ArgumentException(signatureError);
     }
 
-    private static void ValidateAmount(decimal amount)
+    private static void ValidateAmount(decimal amount, bool allowZero = false)
     {
-        if (amount <= 0 || decimal.Round(amount, 8) != amount)
-            throw new ArgumentException("BTC amount must be positive with at most 8 decimal places");
+        if (amount < 0 || (!allowZero && amount == 0) || decimal.Round(amount, 8) != amount)
+            throw new ArgumentException(allowZero
+                ? "Coinbase amount must be non-negative with at most 8 decimal places"
+                : "BTC amount must be positive with at most 8 decimal places");
     }
 }
