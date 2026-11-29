@@ -166,21 +166,36 @@ public sealed class WalletService(string directory)
 
     public static bool VerifySignature(Transaction transaction)
     {
-        if (string.IsNullOrWhiteSpace(transaction.SenderPublicKey)
-            || string.IsNullOrWhiteSpace(transaction.Signature)) return false;
+        return GetSignatureError(transaction) is null;
+    }
+
+    public static string? GetSignatureError(Transaction transaction)
+    {
+        ArgumentNullException.ThrowIfNull(transaction);
+        if (string.IsNullOrWhiteSpace(transaction.SenderPublicKey)) return "Sender public key is missing";
+        if (string.IsNullOrWhiteSpace(transaction.Signature)) return "Digital signature is missing";
+        byte[] publicKey;
+        using var key = ECDsa.Create();
         try
         {
-            byte[] publicKey = Convert.FromBase64String(transaction.SenderPublicKey);
-            if (GetAddress(publicKey) != transaction.From) return false;
-            using var key = ECDsa.Create();
+            publicKey = Convert.FromBase64String(transaction.SenderPublicKey);
             key.ImportSubjectPublicKeyInfo(publicKey, out int bytesRead);
-            return bytesRead == publicKey.Length && key.KeySize == 256
-                && key.VerifyData(transaction.GetDataToSign(), Convert.FromBase64String(transaction.Signature),
-                    HashAlgorithmName.SHA256);
+            if (bytesRead != publicKey.Length || key.KeySize != 256) return "Invalid sender public key";
         }
         catch (Exception exception) when (exception is FormatException or CryptographicException or ArgumentException)
         {
-            return false;
+            return "Invalid sender public key";
+        }
+        if (GetAddress(publicKey) != transaction.From)
+            return "Sender address does not match sender public key";
+        try
+        {
+            return key.VerifyData(transaction.GetDataToSign(), Convert.FromBase64String(transaction.Signature),
+                HashAlgorithmName.SHA256) ? null : "Digital signature does not match transaction data";
+        }
+        catch (Exception exception) when (exception is FormatException or CryptographicException or ArgumentException)
+        {
+            return "Invalid digital signature encoding or value";
         }
     }
 

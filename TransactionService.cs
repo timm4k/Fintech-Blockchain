@@ -41,8 +41,8 @@ public sealed class TransactionService
         WalletService.RequireAddress(transaction.From);
         if (transaction.From == transaction.To)
             throw new ArgumentException("Sender and recipient must be different");
-        if (!WalletService.VerifySignature(transaction))
-            throw new ArgumentException("Invalid transaction signature or sender public key");
+        string? signatureError = WalletService.GetSignatureError(transaction);
+        if (signatureError is not null) throw new ArgumentException(signatureError);
     }
 
     private static void ValidateAmount(decimal amount)

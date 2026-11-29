@@ -13,7 +13,6 @@ public sealed class BlockChain
 
     public IReadOnlyList<Block> Chain { get; }
     public int Difficulty { get; private set; }
-    public int MiningRuns { get; private set; }
     public int AdjustmentInterval { get; }
     public TimeSpan TargetBlockTime { get; }
 
@@ -57,7 +56,6 @@ public sealed class BlockChain
             DifficultyAtMining = Difficulty
         };
 
-        MiningRuns++;
         miningService.MineBlock(genesisBlock, reportProgress);
         blocks.Add(genesisBlock);
     }
@@ -80,22 +78,9 @@ public sealed class BlockChain
     public void MinePending(string author)
     {
         IReadOnlyList<Transaction> batch = Mempool.Peek(MaxTransactionsPerBlock);
-        AddBlock(batch, author);
-    }
-
-    public void AddBlock(IEnumerable<Transaction> transactions, string author)
-    {
-        ArgumentNullException.ThrowIfNull(transactions);
-        Transaction[] batch = transactions.ToArray();
         WalletService.RequireAddress(author);
         if (!IsValid()) throw new InvalidOperationException("Cannot mine a block on an invalid blockchain");
-        if (batch.Length > MaxTransactionsPerBlock)
-            throw new ArgumentException($"A block allows at most {MaxTransactionsPerBlock} transfers");
         ValidatePendingTransactions(batch);
-        HashSet<Guid> submittedIds = batch.Select(transaction => transaction.Id).ToHashSet();
-        Transaction[] remaining = Mempool.PendingTransactions
-            .Where(transaction => !submittedIds.Contains(transaction.Id)).ToArray();
-        balanceService.ValidateSpending(batch.Concat(remaining), blocks);
         Transaction reward = Transaction.CreateCoinbaseTransaction(author, MiningReward);
         var block = new Block
         {
@@ -108,7 +93,7 @@ public sealed class BlockChain
             Transactions = [reward, .. batch]
         };
         AppendBlock(block);
-        Mempool.RemoveConfirmed(submittedIds);
+        Mempool.RemoveConfirmed(batch.Count);
     }
 
     public decimal GetBalance(string address)
@@ -164,7 +149,6 @@ public sealed class BlockChain
 
     private void AppendBlock(Block block)
     {
-        MiningRuns++;
         miningService.MineBlock(block, reportProgress);
         blocks.Add(block);
         if (block.Index % AdjustmentInterval == 0) AdjustDifficulty();

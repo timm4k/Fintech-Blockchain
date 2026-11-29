@@ -9,6 +9,7 @@ public sealed class BlockchainMenu
     private readonly WalletService wallets;
     private readonly BlockChainDisplayService display = new();
     private readonly TransactionService transactions = new();
+    private readonly TransactionVerificationCenter verification = new();
     private readonly BlockChain chain;
     private bool hasUnsavedChanges;
 
@@ -35,7 +36,7 @@ public sealed class BlockchainMenu
             Console.WriteLine(" 10 - Resubmit confirmed transaction");
             Console.WriteLine(" 11 - Verify transaction Merkle proof");
             Console.WriteLine(" 12 - Demonstrate Merkle integrity (8 transactions)");
-            Console.WriteLine(" 13 - Demonstrate safe block creation");
+            Console.WriteLine(" 13 - Transaction verification center");
             Console.WriteLine("  0 - Exit");
             Console.WriteLine(new string('=', 66));
             Console.Write("Choose an option: ");
@@ -57,7 +58,7 @@ public sealed class BlockchainMenu
                     "10" => "RESUBMIT CONFIRMED TRANSACTION",
                     "11" => "MERKLE PROOF",
                     "12" => "MERKLE INTEGRITY DEMONSTRATION",
-                    "13" => "SAFE BLOCK CREATION",
+                    "13" => "TRANSACTION VERIFICATION CENTER",
                     _ => null
                 };
                 if (heading is not null) PrintSection(heading);
@@ -103,7 +104,7 @@ public sealed class BlockchainMenu
                         new MerkleDemo(display).Run();
                         break;
                     case "13":
-                        ShowBlockSafety();
+                        ShowTransactionVerificationCenter();
                         break;
                     default:
                         Console.WriteLine("Choose a number from 0 to 13");
@@ -220,7 +221,9 @@ public sealed class BlockchainMenu
         Console.WriteLine($"Sender: {selected.Name} | {DisplayText.Shorten(from)}");
         using Wallet sender = wallets.UnlockWallet(from, PasswordInput.Read("Sender wallet password: "));
         Transaction transaction = transactions.CreateTransaction(sender, to, amount);
-        chain.SubmitTransaction(transaction);
+        TransactionVerificationResult verificationResult = verification.Submit(chain, transaction);
+        DisplayVerification(verificationResult);
+        if (!verificationResult.IsValid) return;
         hasUnsavedChanges = true;
         SaveChanges();
         Console.WriteLine();
@@ -284,61 +287,167 @@ public sealed class BlockchainMenu
         Console.WriteLine($"Mempool after:  {chain.Mempool.Count}");
     }
 
-    private void ShowBlockSafety()
+    private void ShowTransactionVerificationCenter()
     {
-        Transaction[] batch = chain.Mempool.Peek(chain.MaxTransactionsPerBlock).ToArray();
-        if (batch.Length == 0)
-            throw new InvalidOperationException("Add transactions through option 3 first");
-        Console.WriteLine();
-        Console.WriteLine($"BLOCK CANDIDATE | Transfers: {batch.Length} | Taken in FIFO order");
-        for (int index = 0; index < batch.Length; index++)
-            Console.WriteLine($"[{index + 1}] {batch[index].Id} | {batch[index].Amount} BTC");
-        Console.WriteLine();
-        IReadOnlyList<WalletInfo> list = wallets.ListWallets();
-        DisplayWalletList(list);
-        string miner = SelectWalletAddress(list, "Miner name or number: ");
-        if (!int.TryParse(ReadRequired("Transaction number to change (0 = keep all unchanged): "), out int number)
-            || number < 0 || number > batch.Length)
-            throw new ArgumentException("Choose a listed transaction number or 0");
-        if (number != 0)
+        while (true)
         {
-            string input = ReadRequired("New amount in block candidate (0 or negative = invalid): ");
-            if (!decimal.TryParse(input.Replace(',', '.'),
-                NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,
-                CultureInfo.InvariantCulture, out decimal amount))
-                throw new ArgumentException("Enter a numeric BTC amount");
-            Transaction original = batch[number - 1];
-            batch[number - 1] = original with { Amount = amount };
-            Console.WriteLine($"Candidate transaction {number}: {original.Amount} -> {amount} BTC");
-            Console.WriteLine("The original transaction in the mempool is unchanged");
+            Console.WriteLine();
+            Console.WriteLine("1 - Verify transaction by ID");
+            Console.WriteLine("2 - Change transaction data and attempt submission");
+            Console.WriteLine("3 - Attempt to impersonate another wallet");
+            Console.WriteLine("4 - Show verification report");
+            Console.WriteLine("5 - Find wallet by name or full address");
+            Console.WriteLine("0 - Back");
+            string option = ReadRequired("Security option: ");
+            switch (option)
+            {
+                case "0": return;
+                case "1": VerifyTransactionById(); break;
+                case "2": SubmitChangedTransaction(); break;
+                case "3": SubmitForgedTransaction(); break;
+                case "4": ShowVerificationReport(); break;
+                case "5": FindWallet(); break;
+                default: Console.WriteLine("Choose a number from 0 to 5"); break;
+            }
         }
+    }
 
-        Console.WriteLine();
+    private Transaction ReadOriginalTransaction()
+    {
+        if (!Guid.TryParse(ReadRequired("Transaction ID: "), out Guid id))
+            throw new ArgumentException("Enter a valid transaction ID");
+        Transaction? pending = chain.Mempool.PendingTransactions.FirstOrDefault(transaction => transaction.Id == id);
+        Transaction? confirmed = chain.FindTransactionById(id)?.Transaction;
+        return pending ?? confirmed ?? throw new ArgumentException("Transaction not found in mempool or blockchain");
+    }
+
+    private void VerifyTransactionById()
+    {
+        if (!Guid.TryParse(ReadRequired("Transaction ID: "), out Guid id))
+            throw new ArgumentException("Enter a valid transaction ID");
+        Transaction? original = chain.Mempool.PendingTransactions.FirstOrDefault(transaction => transaction.Id == id)
+            ?? chain.FindTransactionById(id)?.Transaction;
+        Transaction? reviewed = verification.FindReviewedTransaction(id);
+        Transaction transaction;
+        if (original is not null && reviewed is not null && original != reviewed)
+        {
+            Console.WriteLine("1 - Original transaction from mempool or blockchain");
+            Console.WriteLine("2 - Last reviewed copy");
+            transaction = ReadRequired("Version: ") switch
+            {
+                "1" => original,
+                "2" => reviewed,
+                _ => throw new ArgumentException("Choose version 1 or 2")
+            };
+        }
+        else transaction = original ?? reviewed ?? throw new ArgumentException("Transaction not found");
+        display.DisplayTransactions([transaction]);
+        DisplayVerification(verification.Verify(transaction));
+    }
+
+    private void SubmitChangedTransaction()
+    {
+        Transaction original = ReadOriginalTransaction();
+        if (original.IsCoinbase) throw new ArgumentException("Select a signed transfer, not a mining reward");
+        Console.WriteLine("1 - Change amount");
+        Console.WriteLine("2 - Change recipient");
+        Console.WriteLine("3 - Remove signature");
+        Transaction changed;
+        switch (ReadRequired("Change: "))
+        {
+            case "1":
+                string input = ReadRequired("New amount in BTC: ");
+                if (!decimal.TryParse(input.Replace(',', '.'), NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,
+                    CultureInfo.InvariantCulture, out decimal amount))
+                    throw new ArgumentException("Enter a numeric BTC amount");
+                if (amount == original.Amount) throw new ArgumentException("Enter an amount different from the original");
+                changed = original with { Amount = amount };
+                Console.WriteLine($"Amount: {original.Amount} -> {amount} BTC");
+                break;
+            case "2":
+                IReadOnlyList<WalletInfo> list = wallets.ListWallets();
+                DisplayWalletList(list);
+                string recipient = SelectWalletAddress(list, "New recipient name, number or full address: ", true);
+                if (recipient == original.To || recipient == original.From)
+                    throw new ArgumentException("Choose a different recipient, other than the sender");
+                changed = original with { To = recipient };
+                Console.WriteLine($"Recipient: {DisplayText.Shorten(original.To)} -> {DisplayText.Shorten(recipient)}");
+                break;
+            case "3":
+                changed = original with { Signature = string.Empty };
+                Console.WriteLine("Digital signature removed from the review copy");
+                break;
+            default: throw new ArgumentException("Choose a change from 1 to 3");
+        }
+        Console.WriteLine("Original transaction data and signature are retained in the ledger");
+        SubmitSecurityCandidate(changed);
+    }
+
+    private void SubmitForgedTransaction()
+    {
+        IReadOnlyList<WalletInfo> list = wallets.ListWallets();
+        if (list.Count < 2) throw new InvalidOperationException("Create at least two wallets first");
+        DisplayWalletList(list);
+        string claimedSender = SelectWalletAddress(list, "Claimed sender name, number or full address: ", true);
+        string attackerAddress = SelectWalletAddress(list, "Signing wallet name or number: ");
+        if (claimedSender == attackerAddress) throw new ArgumentException("Choose a signing wallet different from the claimed sender");
+        string recipient = SelectWalletAddress(list, "Recipient name, number or full address: ", true);
+        if (recipient == claimedSender) throw new ArgumentException("Sender and recipient must be different");
+        string input = ReadRequired("Amount in BTC: ");
+        if (!decimal.TryParse(input.Replace(',', '.'), NumberStyles.AllowDecimalPoint,
+            CultureInfo.InvariantCulture, out decimal amount) || amount <= 0 || decimal.Round(amount, 8) != amount)
+            throw new ArgumentException("Enter a positive BTC amount with at most 8 decimal places");
+        using Wallet attacker = wallets.UnlockWallet(attackerAddress, PasswordInput.Read("Signing wallet password: "));
+        var forged = new Transaction(Guid.NewGuid(), claimedSender, recipient, amount, "BTC", DateTime.UtcNow,
+            attacker.PublicKey, string.Empty);
+        forged = forged with { Signature = Convert.ToBase64String(attacker.Sign(forged.GetDataToSign())) };
+        Console.WriteLine($"Claimed sender: {DisplayText.Shorten(claimedSender)}");
+        Console.WriteLine($"Address derived from signing public key: {DisplayText.Shorten(attacker.Address)}");
+        SubmitSecurityCandidate(forged);
+    }
+
+    private void SubmitSecurityCandidate(Transaction transaction)
+    {
         int blocksBefore = chain.Chain.Count;
-        int miningBefore = chain.MiningRuns;
         int pendingBefore = chain.Mempool.Count;
-        int confirmedBefore = batch.Count(transaction => chain.IsAlreadyInChain(transaction.Id.ToString()));
-        bool accepted = false;
-        try
-        {
-            chain.AddBlock(batch, miner);
-            accepted = true;
-            hasUnsavedChanges = true;
-            Console.WriteLine("Result: Accepted");
-        }
-        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException)
-        {
-            Console.WriteLine("Result: Rejected");
-            Console.WriteLine($"Reason: {exception.Message}");
-        }
-        Console.WriteLine($"Submitted transfers: {batch.Length}");
-        Console.WriteLine($"Blocks:      {blocksBefore} -> {chain.Chain.Count}");
-        Console.WriteLine($"Mining runs: {miningBefore} -> {chain.MiningRuns} | Started: {chain.MiningRuns - miningBefore}");
-        Console.WriteLine($"Mempool:     {pendingBefore} -> {chain.Mempool.Count}");
-        int newlyConfirmed = batch.Count(transaction => chain.IsAlreadyInChain(transaction.Id.ToString())) - confirmedBefore;
-        Console.WriteLine($"New submitted IDs added: {newlyConfirmed}");
+        bool confirmedBefore = chain.IsAlreadyInChain(transaction.Id.ToString());
+        TransactionVerificationResult result = verification.Submit(chain, transaction);
+        DisplayVerification(result);
+        Console.WriteLine($"Blocks: {blocksBefore} -> {chain.Chain.Count}");
+        Console.WriteLine($"Mempool: {pendingBefore} -> {chain.Mempool.Count}");
+        Console.WriteLine($"ID confirmed before: {confirmedBefore} | After: {chain.IsAlreadyInChain(transaction.Id.ToString())}");
         Console.WriteLine($"Blockchain is valid: {chain.IsValid()}");
-        if (accepted) SaveChanges();
+        if (result.IsValid)
+        {
+            hasUnsavedChanges = true;
+            SaveChanges();
+        }
+    }
+
+    private static void DisplayVerification(TransactionVerificationResult result)
+    {
+        Console.WriteLine($"Transaction ID: {result.TransactionId}");
+        Console.WriteLine($"Verification: {(result.IsValid ? "Valid" : "Invalid")}");
+        Console.WriteLine($"Reason: {result.Reason}");
+    }
+
+    private void ShowVerificationReport()
+    {
+        Console.WriteLine("VERIFICATION REPORT | Current session");
+        Console.WriteLine($"Total checked: {verification.TotalChecked}");
+        Console.WriteLine($"Accepted checks: {verification.Accepted}");
+        Console.WriteLine($"Rejected checks: {verification.Rejected}");
+        Console.WriteLine($"Unique transaction IDs: {verification.UniqueTransactionIds}");
+        Console.WriteLine("Repeated checks of the same ID count as separate attempts");
+    }
+
+    private void FindWallet()
+    {
+        WalletInfo wallet = wallets.FindWallet(ReadRequired("Wallet name or full address: "))
+            ?? throw new ArgumentException("Wallet not found");
+        Console.WriteLine($"Name: {wallet.Name}");
+        Console.WriteLine($"Address: {wallet.Address}");
+        Console.WriteLine($"Public key: {DisplayText.Shorten(wallet.PublicKey)}");
     }
 
     private void ShowMerkleProof()
