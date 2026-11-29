@@ -18,8 +18,14 @@ public sealed class BlockchainStorage(string path)
             throw new InvalidDataException("Stored ledger uses the old block format without MerkleRoot, start a new ledger");
         BlockChain chain = BlockChain.Restore(ledger.Blocks, ledger.Difficulty,
             ledger.AdjustmentInterval, ledger.TargetBlockTime, reportProgress);
-        List<Transaction> pending = ledger.Pending ?? [];
-        foreach (Transaction transaction in pending) chain.SubmitTransaction(transaction);
+        foreach (Transaction? transaction in ledger.Pending ?? [])
+        {
+            DateTimeOffset? arrival = transaction is not null
+                && ledger.PendingArrivalTimes is not null
+                && ledger.PendingArrivalTimes.TryGetValue(transaction.Id, out DateTimeOffset storedArrival)
+                    ? storedArrival : null;
+            chain.RestorePendingTransaction(transaction, arrival);
+        }
         return chain;
     }
 
@@ -28,13 +34,15 @@ public sealed class BlockchainStorage(string path)
         InvalidBlockResult? invalid = chain.FindFirstInvalidBlock();
         if (invalid is not null)
             throw new InvalidOperationException($"Cannot save block {invalid.Index}: {invalid.Reason}");
-        IReadOnlyList<Transaction> pending = chain.Mempool.PendingTransactions;
+        IReadOnlyList<MempoolEntry> entries = chain.Mempool.Entries;
+        Transaction[] pending = entries.Select(entry => entry.Transaction).ToArray();
         chain.ValidatePendingTransactions(pending);
         string fullPath = Path.GetFullPath(path);
         Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
         string temporaryPath = fullPath + ".tmp";
         var ledger = new StoredLedger(chain.Chain.ToList(), chain.Difficulty,
-            chain.AdjustmentInterval, chain.TargetBlockTime, pending.ToList());
+            chain.AdjustmentInterval, chain.TargetBlockTime, pending.ToList(),
+            entries.ToDictionary(entry => entry.Transaction.Id, entry => entry.ReceivedAt));
         using (FileStream stream = File.Create(temporaryPath))
         {
             JsonSerializer.Serialize(stream, ledger, Options);
@@ -45,5 +53,5 @@ public sealed class BlockchainStorage(string path)
 
     private sealed record StoredLedger(List<Block> Blocks,
         int Difficulty, int AdjustmentInterval, TimeSpan TargetBlockTime,
-        List<Transaction>? Pending = null);
+        List<Transaction>? Pending = null, Dictionary<Guid, DateTimeOffset>? PendingArrivalTimes = null);
 }

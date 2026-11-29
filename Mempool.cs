@@ -1,33 +1,81 @@
 namespace FintechBlockchain;
 
-public sealed class Mempool
+public sealed class Mempool(TimeProvider? timeProvider = null)
 {
-    private readonly Queue<Transaction> pending = new();
-    private readonly TransactionService transactionService = new();
+    public const int MaxOutgoingPerWallet = 3;
+    public static readonly TimeSpan TransactionLifetime = TimeSpan.FromMinutes(2);
+    private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
+    private readonly Queue<MempoolEntry> pending = new();
+    private readonly Queue<string> removalReasons = new();
 
-    public int Count => pending.Count;
-    public IReadOnlyList<Transaction> PendingTransactions => Array.AsReadOnly(pending.ToArray());
-
-    internal void AddTransaction(Transaction transaction)
+    public int Count { get { RemoveExpired(); return pending.Count; } }
+    public IReadOnlyList<MempoolEntry> Entries
     {
-        transactionService.ValidateTransaction(transaction);
+        get { RemoveExpired(); return Array.AsReadOnly(pending.ToArray()); }
+    }
+    public IReadOnlyList<Transaction> PendingTransactions =>
+        Array.AsReadOnly(Entries.Select(entry => entry.Transaction).ToArray());
+
+    internal MempoolEntry PrepareEntry(Transaction transaction, DateTimeOffset? receivedAt = null)
+    {
+        RemoveExpired();
         if (transaction.IsCoinbase)
             throw new ArgumentException("Mining rewards cannot enter the mempool");
-        if (pending.Any(existing => existing.Id == transaction.Id))
-            throw new ArgumentException("Duplicate transaction ID");
-        pending.Enqueue(transaction);
+        if (pending.Any(entry => entry.Transaction.Id == transaction.Id))
+            throw new ArgumentException("Duplicate transaction ID in the mempool");
+        if (pending.Count(entry => entry.Transaction.From == transaction.From) >= MaxOutgoingPerWallet)
+            throw new ArgumentException("Sender already has 3 unconfirmed outgoing transactions");
+        DateTimeOffset now = clock.GetUtcNow();
+        DateTimeOffset arrival = receivedAt ?? now;
+        if (arrival > now)
+            throw new ArgumentException("Mempool arrival time cannot be in the future");
+        if (now - arrival >= TransactionLifetime)
+            throw new ArgumentException("Mempool lifetime of 2 minutes expired");
+        return new MempoolEntry(transaction, arrival);
+    }
+
+    internal void EnqueueValidated(MempoolEntry entry) => pending.Enqueue(entry);
+
+    public void RemoveExpired()
+    {
+        DateTimeOffset now = clock.GetUtcNow();
+        int count = pending.Count;
+        for (int index = 0; index < count; index++)
+        {
+            MempoolEntry entry = pending.Dequeue();
+            if (now - entry.ReceivedAt >= TransactionLifetime)
+                RecordRemoval(entry.Transaction.Id, "Mempool lifetime of 2 minutes expired");
+            else pending.Enqueue(entry);
+        }
+    }
+
+    internal void RecordRemoval(Guid? id, string reason)
+    {
+        removalReasons.Enqueue($"Transaction {id?.ToString() ?? "<missing ID>"} removed: {reason}");
+    }
+
+    public IReadOnlyList<string> TakeRemovalReasons()
+    {
+        RemoveExpired();
+        string[] reasons = removalReasons.ToArray();
+        removalReasons.Clear();
+        return Array.AsReadOnly(reasons);
     }
 
     public IReadOnlyList<Transaction> Peek(int maxCount)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxCount);
-        return Array.AsReadOnly(pending.Take(maxCount).ToArray());
+        return Array.AsReadOnly(PendingTransactions.Take(maxCount).ToArray());
     }
 
-    internal void RemoveConfirmed(int count)
+    internal void RemoveConfirmed(IReadOnlyList<Transaction> transactions)
     {
-        ArgumentOutOfRangeException.ThrowIfNegative(count);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(count, pending.Count);
-        for (int index = 0; index < count; index++) pending.Dequeue();
+        var ids = transactions.Select(transaction => transaction.Id).ToHashSet();
+        int count = pending.Count;
+        for (int index = 0; index < count; index++)
+        {
+            MempoolEntry entry = pending.Dequeue();
+            if (!ids.Contains(entry.Transaction.Id)) pending.Enqueue(entry);
+        }
     }
 }

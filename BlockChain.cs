@@ -68,13 +68,36 @@ public sealed class BlockChain
             && blocks.Any(block => block.Transactions.Any(transaction => transaction.Id == id));
     }
 
-    public void SubmitTransaction(Transaction transaction)
+    public void SubmitTransaction(Transaction transaction) => SubmitTransaction(transaction, null);
+
+    internal void SubmitTransaction(Transaction transaction, DateTimeOffset? receivedAt)
     {
         ArgumentNullException.ThrowIfNull(transaction);
         if (IsAlreadyInChain(transaction.Id.ToString()))
             throw new ArgumentException("Transaction is already confirmed in the blockchain");
-        ValidatePendingTransactions(Mempool.PendingTransactions.Append(transaction));
-        Mempool.AddTransaction(transaction);
+        TransactionService.Validate(transaction);
+        if (transaction.IsCoinbase)
+            throw new ArgumentException("Only the blockchain can add mining rewards");
+        MempoolEntry entry = Mempool.PrepareEntry(transaction, receivedAt);
+        balanceService.ValidateSpending(Mempool.PendingTransactions.Append(transaction), blocks);
+        Mempool.EnqueueValidated(entry);
+    }
+
+    internal void RestorePendingTransaction(Transaction? transaction, DateTimeOffset? receivedAt)
+    {
+        try
+        {
+            ArgumentNullException.ThrowIfNull(transaction);
+            if (receivedAt is null)
+                throw new ArgumentException("Stored mempool arrival time is missing; the original lifetime cannot be verified");
+            if (DateTimeOffset.UtcNow - receivedAt.Value >= Mempool.TransactionLifetime)
+                throw new ArgumentException("Mempool lifetime of 2 minutes expired");
+            SubmitTransaction(transaction, receivedAt);
+        }
+        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or OverflowException)
+        {
+            Mempool.RecordRemoval(transaction?.Id, exception.Message);
+        }
     }
 
     public decimal GetCurrentReward()
@@ -108,7 +131,7 @@ public sealed class BlockChain
             Transactions = [reward, .. batch]
         };
         AppendBlock(block);
-        Mempool.RemoveConfirmed(batch.Count);
+        Mempool.RemoveConfirmed(batch);
     }
 
     public decimal GetBalance(string address)
@@ -121,7 +144,7 @@ public sealed class BlockChain
         return balanceService.GetAvailableBalance(address, blocks, Mempool.PendingTransactions);
     }
 
-    public void ValidatePendingTransactions(IEnumerable<Transaction> transactions)
+    internal void ValidatePendingTransactions(IEnumerable<Transaction> transactions)
     {
         IReadOnlyList<Transaction> snapshot = transactions as IReadOnlyList<Transaction> ?? transactions.ToArray();
         var confirmedIds = blocks.SelectMany(block => block.Transactions).Select(transaction => transaction.Id).ToHashSet();
@@ -153,6 +176,8 @@ public sealed class BlockChain
             if (block.Transactions.Count != 0) throw new InvalidOperationException("Genesis must not create funds");
             return;
         }
+        if (block.Transactions.Count > MaxTransactionsPerBlock + 1)
+            throw new InvalidOperationException($"A block may contain at most {MaxTransactionsPerBlock} transfers and one mining reward");
         if (block.Transactions.Count == 0 || !block.Transactions[0].IsCoinbase
             || block.Transactions.Count(transaction => transaction.IsCoinbase) != 1)
             throw new InvalidOperationException("Each block must start with exactly one mining reward");
@@ -185,12 +210,6 @@ public sealed class BlockChain
                 throw new InvalidDataException("Stored block has missing or invalid fields");
         }
         chain.blocks.AddRange(savedBlocks);
-        var ids = new HashSet<Guid>();
-        foreach (Transaction transaction in savedBlocks.SelectMany(block => block.Transactions))
-        {
-            TransactionService.Validate(transaction);
-            if (!ids.Add(transaction.Id)) throw new ArgumentException("Duplicate stored transaction ID");
-        }
         InvalidBlockResult? invalid = chain.FindFirstInvalidBlock();
         if (invalid is not null)
             throw new InvalidDataException($"Stored block {invalid.Index}: {invalid.Reason}");

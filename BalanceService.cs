@@ -27,12 +27,6 @@ public sealed class BalanceService
         return balance;
     }
 
-    public bool HasSufficientBalance(string address, decimal amount, IEnumerable<Block> chain,
-        IEnumerable<Transaction> pending)
-    {
-        return amount > 0 && GetAvailableBalance(address, chain, pending) >= amount;
-    }
-
     public void ValidateSpending(IEnumerable<Transaction> transactions, IEnumerable<Block> chain)
     {
         var remaining = new Dictionary<string, decimal>(StringComparer.Ordinal);

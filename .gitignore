@@ -2,3 +2,9 @@
 bin/
 obj/
 data/
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.p12

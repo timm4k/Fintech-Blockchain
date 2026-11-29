@@ -14,17 +14,20 @@ public sealed class MerkleDemo
     public void Run()
     {
         using var sender = new Wallet(ECDsa.Create(ECCurve.NamedCurves.nistP256));
+        using var secondSender = new Wallet(ECDsa.Create(ECCurve.NamedCurves.nistP256));
+        using var thirdSender = new Wallet(ECDsa.Create(ECCurve.NamedCurves.nistP256));
         using var recipient = new Wallet(ECDsa.Create(ECCurve.NamedCurves.nistP256));
+        Wallet[] senders = [sender, secondSender, thirdSender];
         var chain = new BlockChain(1, adjustmentInterval: 100);
-        chain.MinePending(sender.Address);
+        foreach (Wallet wallet in senders) chain.MinePending(wallet.Address);
         var service = new TransactionService();
         for (int amount = 1; amount <= 7; amount++)
-            chain.SubmitTransaction(service.CreateTransaction(sender, recipient.Address, amount));
+            chain.SubmitTransaction(service.CreateTransaction(senders[(amount - 1) % senders.Length], recipient.Address, amount));
         chain.MinePending(sender.Address);
         Block block = chain.Chain[^1];
         string originalRoot = block.MerkleRoot;
         Console.WriteLine("ISOLATED DEMONSTRATION | Real signatures and Proof of Work");
-        Console.WriteLine($"Funding reward: {chain.Chain[1].Transactions[0].Amount:0.########} BTC | Transfers: 7 | Coinbase: 1 | Total: {block.Transactions.Count}");
+        Console.WriteLine($"Funding reward per sender: {chain.Chain[1].Transactions[0].Amount:0.########} BTC | Senders: 3 | Transfers: 7 | Coinbase: 1 | Total: {block.Transactions.Count}");
         Console.WriteLine($"Block hash: {block.Hash}");
         Console.WriteLine($"Original MerkleRoot: {originalRoot}");
         Console.WriteLine();

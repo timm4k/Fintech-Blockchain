@@ -24,6 +24,7 @@ public sealed class BlockchainMenu
     {
         while (true)
         {
+            ReportMempoolRemovals();
             Console.WriteLine();
             Console.WriteLine(new string('=', 66));
             Console.WriteLine($"  BLOCKCHAIN MENU                         Mempool: {chain.Mempool.Count}");
@@ -44,6 +45,7 @@ public sealed class BlockchainMenu
             string? option = Console.ReadLine()?.Trim();
             try
             {
+                ReportMempoolRemovals();
                 SaveChanges();
                 string? heading = option switch
                 {
@@ -136,6 +138,10 @@ public sealed class BlockchainMenu
                     Console.WriteLine("Current data remains in memory, saving will retry with the next action");
                 if (option is null) throw;
             }
+            finally
+            {
+                ReportMempoolRemovals();
+            }
         }
     }
 
@@ -216,6 +222,7 @@ public sealed class BlockchainMenu
                 && decimal.Round(amount, 8) == amount) break;
             Console.WriteLine("Enter a positive BTC amount with at most 8 decimal places");
         }
+        available = chain.GetAvailableBalance(from);
         if (amount > available)
             throw new InvalidOperationException($"Insufficient funds | Available: {available} BTC | Required: {amount} BTC");
         WalletInfo selected = list.Single(wallet => wallet.Address == from);
@@ -301,6 +308,7 @@ public sealed class BlockchainMenu
             Console.WriteLine("5 - Find wallet by name or full address");
             Console.WriteLine("0 - Back");
             string option = ReadRequired("Security option: ");
+            SaveChanges();
             switch (option)
             {
                 case "0": return;
@@ -381,7 +389,7 @@ public sealed class BlockchainMenu
                 break;
             default: throw new ArgumentException("Choose a change from 1 to 3");
         }
-        Console.WriteLine("Original transaction data and signature are retained in the ledger");
+        Console.WriteLine("Only the review copy is changed; the original transaction is unchanged");
         SubmitSecurityCandidate(changed);
     }
 
@@ -477,8 +485,16 @@ public sealed class BlockchainMenu
         Console.WriteLine($"Same proof after amount change: {(new MerkleService().VerifyMerkleProof(changed, proof, block.MerkleRoot) ? "Valid" : "Invalid")}");
     }
 
+    private void ReportMempoolRemovals()
+    {
+        IReadOnlyList<string> reasons = chain.Mempool.TakeRemovalReasons();
+        foreach (string reason in reasons) Console.WriteLine(reason);
+        if (reasons.Count > 0) hasUnsavedChanges = true;
+    }
+
     private void SaveChanges()
     {
+        ReportMempoolRemovals();
         if (!hasUnsavedChanges) return;
         storage.Save(chain);
         hasUnsavedChanges = false;

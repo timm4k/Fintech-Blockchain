@@ -71,7 +71,6 @@ public sealed class MiningService
     {
         long[] attempts = new long[workerCount];
         MiningResult? winner = null;
-        int activeWorkers = 0;
         var options = new ParallelOptions
         {
             MaxDegreeOfParallelism = workerCount,
@@ -83,7 +82,6 @@ public sealed class MiningService
         {
             long nonce = worker;
             long localAttempts = 0;
-            Interlocked.Increment(ref activeWorkers);
             try
             {
                 while (!state.IsStopped)
@@ -108,7 +106,6 @@ public sealed class MiningService
             finally
             {
                 attempts[worker] = localAttempts;
-                Interlocked.Decrement(ref activeWorkers);
             }
         });
 
@@ -119,8 +116,7 @@ public sealed class MiningService
         {
             Attempts = attempts.Sum(),
             Elapsed = stopwatch.Elapsed,
-            AttemptsPerWorker = Array.AsReadOnly(attempts),
-            ActiveWorkersAtCompletion = activeWorkers
+            AttemptsPerWorker = Array.AsReadOnly(attempts)
         };
     }
 

@@ -4,7 +4,6 @@ public sealed record TransactionVerificationResult(Guid TransactionId, bool IsVa
 
 public sealed class TransactionVerificationCenter
 {
-    private readonly TransactionService transactionService = new();
     private readonly Dictionary<Guid, Transaction> reviewed = new();
 
     public int TotalChecked { get; private set; }
@@ -16,17 +15,13 @@ public sealed class TransactionVerificationCenter
 
     public TransactionVerificationResult Verify(Transaction transaction)
     {
-        return Check(transaction, () => transactionService.ValidateTransaction(transaction));
+        return Check(transaction, () => TransactionService.Validate(transaction));
     }
 
     public TransactionVerificationResult Submit(BlockChain chain, Transaction transaction)
     {
         ArgumentNullException.ThrowIfNull(chain);
-        return Check(transaction, () =>
-        {
-            transactionService.ValidateTransaction(transaction);
-            chain.SubmitTransaction(transaction);
-        });
+        return Check(transaction, () => chain.SubmitTransaction(transaction));
     }
 
     private TransactionVerificationResult Check(Transaction transaction, Action validate)

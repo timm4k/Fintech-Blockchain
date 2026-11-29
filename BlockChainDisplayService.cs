@@ -50,12 +50,6 @@ public sealed class BlockChainDisplayService
         if (!any) Console.WriteLine("No transactions");
     }
 
-    public void PrintTransactionHistory(BlockChain blockchain, Wallet wallet)
-    {
-        ArgumentNullException.ThrowIfNull(wallet);
-        PrintTransactionHistory(blockchain, wallet.Address);
-    }
-
     public void PrintTransactionHistory(BlockChain blockchain, string address)
     {
         ArgumentNullException.ThrowIfNull(blockchain);
@@ -77,8 +71,15 @@ public sealed class BlockChainDisplayService
 
     public void DisplayMempool(Mempool mempool)
     {
-        Console.WriteLine($"MEMPOOL | Pending: {mempool.Count} | Order: FIFO");
-        DisplayTransactions(mempool.PendingTransactions);
+        IReadOnlyList<MempoolEntry> entries = mempool.Entries;
+        Console.WriteLine($"MEMPOOL | Pending: {entries.Count} | Order: FIFO");
+        Console.WriteLine($"Maximum outgoing per wallet: {Mempool.MaxOutgoingPerWallet} | Lifetime: 2 minutes from arrival");
+        foreach (MempoolEntry entry in entries)
+        {
+            Console.WriteLine($"Received UTC: {entry.ReceivedAt:O} | Expires UTC: {entry.ReceivedAt + Mempool.TransactionLifetime:O}");
+            DisplayTransactions([entry.Transaction]);
+        }
+        if (entries.Count == 0) Console.WriteLine("No transactions");
     }
 
     public void DisplayMerkleIntegrity(Block block)
