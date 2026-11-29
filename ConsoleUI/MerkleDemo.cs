@@ -21,13 +21,13 @@ public sealed class MerkleDemo
         var chain = new BlockChain(1, adjustmentInterval: 100);
         foreach (Wallet wallet in senders) chain.MinePending(wallet.Address);
         var service = new TransactionService();
-        for (int amount = 1; amount <= 7; amount++)
+        for (int amount = 1; amount <= chain.MaxTransactionsPerBlock; amount++)
             chain.SubmitTransaction(service.CreateTransaction(senders[(amount - 1) % senders.Length], recipient.Address, amount));
         chain.MinePending(sender.Address);
         Block block = chain.Chain[^1];
         string originalRoot = block.MerkleRoot;
         Console.WriteLine("ISOLATED DEMONSTRATION | Real signatures and Proof of Work");
-        Console.WriteLine($"Funding reward per sender: {chain.Chain[1].Transactions[0].Amount:0.########} BTC | Senders: 3 | Transfers: 7 | Coinbase: 1 | Total: {block.Transactions.Count}");
+        Console.WriteLine($"Funding reward per sender: {chain.Chain[1].Transactions[0].Amount:0.########} BTC | Senders: {senders.Length} | Transfers: {block.Transactions.Count - 1} | Coinbase: 1 | Total: {block.Transactions.Count}");
         Console.WriteLine($"Block hash: {block.Hash}");
         Console.WriteLine($"Original MerkleRoot: {originalRoot}");
         Console.WriteLine();
@@ -51,7 +51,7 @@ public sealed class MerkleDemo
         modified[3] = original with { Amount = original.Amount + 1m };
         Block auditCopy = block with { Transactions = modified };
         Console.WriteLine();
-        Console.WriteLine("3 | ONE AMOUNT CHANGED IN AUDIT COPY | Position: 4 | 3 -> 4 BTC");
+        Console.WriteLine($"3 | ONE AMOUNT CHANGED IN AUDIT COPY | Position: 4 | {original.Amount} -> {modified[3].Amount} BTC");
         display.DisplayMerkleIntegrity(auditCopy);
         Console.WriteLine($"Same proof, changed transaction: {(new MerkleService().VerifyMerkleProof(modified[3], proof, originalRoot) ? "Valid" : "Invalid")}");
         Console.WriteLine($"Changed transaction signature valid: {WalletService.VerifySignature(modified[3])}");

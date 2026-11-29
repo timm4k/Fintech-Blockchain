@@ -46,7 +46,11 @@ public sealed record Block
         for (int position = 0; position < Transactions.Count; position++)
             if (Transactions[position].Id == id) { index = position; break; }
         if (index < 0) throw new ArgumentException("Transaction not found in this block");
-        return new MerkleService().GetMerkleProof(OriginalTransactionHashes, id, index);
+        var merkle = new MerkleService();
+        if (OriginalTransactionHashes.Count != Transactions.Count
+            || merkle.ComputeRootFromHashes(OriginalTransactionHashes) != MerkleRoot)
+            throw new InvalidOperationException("Stored transaction hashes do not match the original MerkleRoot");
+        return merkle.GetMerkleProof(OriginalTransactionHashes, id, index);
     }
 
     public IReadOnlyList<CorruptedTransaction> FindCorruptedTransactions()

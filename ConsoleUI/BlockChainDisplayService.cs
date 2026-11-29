@@ -86,8 +86,9 @@ public sealed class BlockChainDisplayService
     {
         var merkle = new MerkleService();
         Console.WriteLine($"Stored root:     {block.MerkleRoot}");
-        Console.WriteLine($"Recomputed root: {merkle.ComputeMerkleRoot(block.Transactions)}");
-        Console.WriteLine($"Merkle integrity: {(block.IsMerkleRootValid() ? "Valid" : "Invalid")}");
+        string recomputedRoot = merkle.ComputeMerkleRoot(block.Transactions);
+        Console.WriteLine($"Recomputed root: {recomputedRoot}");
+        Console.WriteLine($"Merkle integrity: {(recomputedRoot == block.MerkleRoot ? "Valid" : "Invalid")}");
         IReadOnlyList<CorruptedTransaction> corrupted = block.FindCorruptedTransactions();
         Console.WriteLine($"Corrupted transactions: {corrupted.Count}");
         if (corrupted.Count == 0) Console.WriteLine("All transactions are intact");
@@ -103,21 +104,18 @@ public sealed class BlockChainDisplayService
     public void DisplayMerkleProof(Transaction transaction, MerkleProof proof, string originalRoot)
     {
         var merkle = new MerkleService();
-        var hashing = new HashingService();
-        string current = merkle.ComputeTransactionHash(transaction);
+        string transactionHash = merkle.ComputeTransactionHash(transaction);
         Console.WriteLine($"Transaction: {transaction.Id} | Amount: {transaction.Amount} BTC");
         Console.WriteLine($"Position: {proof.TransactionIndex + 1} | Block transactions: {proof.TransactionCount}");
-        Console.WriteLine($"Transaction hash: {current}");
+        Console.WriteLine($"Transaction hash: {transactionHash}");
         Console.WriteLine($"Proof hashes: {proof.Steps.Count}");
         for (int index = 0; index < proof.Steps.Count; index++)
         {
             MerkleProofStep step = proof.Steps[index];
             Console.WriteLine($"Step {index + 1} | Sibling: {(step.IsLeft ? "Left" : "Right")} | {step.Hash}");
-            current = hashing.ComputeHash(step.IsLeft ? step.Hash + current : current + step.Hash);
-            Console.WriteLine($"         Result: {current}");
         }
         Console.WriteLine($"Trusted root:    {originalRoot}");
-        Console.WriteLine($"Recovered root:  {current}");
+        Console.WriteLine($"Recovered root:  {merkle.RecoverMerkleRoot(transaction, proof) ?? "Invalid proof"}");
         Console.WriteLine($"Proof result: {(merkle.VerifyMerkleProof(transaction, proof, originalRoot) ? "Valid" : "Invalid")}");
     }
 

@@ -50,24 +50,29 @@ public sealed class MerkleService
 
     public bool VerifyMerkleProof(Transaction transaction, MerkleProof proof, string originalMerkleRoot)
     {
+        return IsHash(originalMerkleRoot) && RecoverMerkleRoot(transaction, proof) == originalMerkleRoot;
+    }
+
+    public string? RecoverMerkleRoot(Transaction transaction, MerkleProof proof)
+    {
         ArgumentNullException.ThrowIfNull(transaction);
         ArgumentNullException.ThrowIfNull(proof);
-        if (!IsHash(originalMerkleRoot) || proof.TransactionId != transaction.Id
+        if (proof.TransactionId != transaction.Id
             || proof.TransactionCount <= 0 || proof.TransactionIndex < 0
-            || proof.TransactionIndex >= proof.TransactionCount || proof.Steps is null) return false;
+            || proof.TransactionIndex >= proof.TransactionCount || proof.Steps is null) return null;
         string hash = ComputeTransactionHash(transaction);
         int index = proof.TransactionIndex;
         int width = proof.TransactionCount;
         foreach (MerkleProofStep step in proof.Steps)
         {
             if (width <= 1 || step is null || !IsHash(step.Hash)
-                || step.IsLeft != (index % 2 == 1)) return false;
-            if (index % 2 == 0 && index + 1 == width && step.Hash != hash) return false;
+                || step.IsLeft != (index % 2 == 1)) return null;
+            if (index % 2 == 0 && index + 1 == width && step.Hash != hash) return null;
             hash = step.IsLeft ? HashPair(step.Hash, hash) : HashPair(hash, step.Hash);
             index /= 2;
             width = width / 2 + width % 2;
         }
-        return width == 1 && hash == originalMerkleRoot;
+        return width == 1 ? hash : null;
     }
 
     private List<string> NextLevel(IReadOnlyList<string> level)
