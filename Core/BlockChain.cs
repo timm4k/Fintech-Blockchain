@@ -276,6 +276,10 @@ public sealed class BlockChain
         for (int index = 0; index < blocks.Count; index++)
         {
             Block block = blocks[index];
+            if (string.IsNullOrWhiteSpace(block.Hash) || string.IsNullOrWhiteSpace(block.PreviousHash)
+                || !WalletService.IsValidAddress(block.Author) || block.TimeStamp.Kind != DateTimeKind.Utc
+                || block.Transactions.Any(transaction => transaction is null))
+                return new InvalidBlockResult(index, "Block contains missing or invalid fields");
             string expectedPreviousHash = index == 0 ? "0" : blocks[index - 1].Hash;
             List<string> reasons = [];
             foreach (Transaction transaction in block.Transactions)
@@ -316,7 +320,8 @@ public sealed class BlockChain
             {
                 reasons.Add("Incorrect block index");
             }
-            if (block.Hash != hashingService.ComputeHash(block))
+            bool validDifficulty = block.DifficultyAtMining is >= 1 and <= 64;
+            if (validDifficulty && block.Hash != hashingService.ComputeHash(block))
             {
                 reasons.Add("Incorrect Hash");
             }
@@ -324,7 +329,7 @@ public sealed class BlockChain
             {
                 reasons.Add("Broken PreviousHash");
             }
-            if (block.DifficultyAtMining is < 1 or > 64 ||
+            if (!validDifficulty ||
                 !block.Hash.StartsWith(new string('0', block.DifficultyAtMining), StringComparison.Ordinal))
             {
                 reasons.Add("Invalid Proof of Work");

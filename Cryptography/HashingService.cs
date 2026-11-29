@@ -24,6 +24,8 @@ public sealed class HashingService
     public string GetBlockData(Block block)
     {
         ArgumentNullException.ThrowIfNull(block);
+        ArgumentOutOfRangeException.ThrowIfLessThan(block.DifficultyAtMining, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(block.DifficultyAtMining, 64);
         return JsonSerializer.Serialize(new
         {
             block.Index, block.TimeStamp, block.Data, block.PreviousHash,
