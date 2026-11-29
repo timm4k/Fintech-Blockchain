@@ -24,10 +24,13 @@ public sealed class Mempool
         return Array.AsReadOnly(pending.Take(maxCount).ToArray());
     }
 
-    internal void RemoveConfirmed(int count)
+    internal void RemoveConfirmed(IReadOnlySet<Guid> confirmedIds)
     {
-        ArgumentOutOfRangeException.ThrowIfNegative(count);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(count, pending.Count);
-        for (int index = 0; index < count; index++) pending.Dequeue();
+        int count = pending.Count;
+        for (int index = 0; index < count; index++)
+        {
+            Transaction transaction = pending.Dequeue();
+            if (!confirmedIds.Contains(transaction.Id)) pending.Enqueue(transaction);
+        }
     }
 }

@@ -13,6 +13,7 @@ public sealed class BlockChain
 
     public IReadOnlyList<Block> Chain { get; }
     public int Difficulty { get; private set; }
+    public int MiningRuns { get; private set; }
     public int AdjustmentInterval { get; }
     public TimeSpan TargetBlockTime { get; }
 
@@ -56,6 +57,7 @@ public sealed class BlockChain
             DifficultyAtMining = Difficulty
         };
 
+        MiningRuns++;
         miningService.MineBlock(genesisBlock, reportProgress);
         blocks.Add(genesisBlock);
     }
@@ -77,10 +79,23 @@ public sealed class BlockChain
 
     public void MinePending(string author)
     {
+        IReadOnlyList<Transaction> batch = Mempool.Peek(MaxTransactionsPerBlock);
+        AddBlock(batch, author);
+    }
+
+    public void AddBlock(IEnumerable<Transaction> transactions, string author)
+    {
+        ArgumentNullException.ThrowIfNull(transactions);
+        Transaction[] batch = transactions.ToArray();
         WalletService.RequireAddress(author);
         if (!IsValid()) throw new InvalidOperationException("Cannot mine a block on an invalid blockchain");
-        IReadOnlyList<Transaction> batch = Mempool.Peek(MaxTransactionsPerBlock);
+        if (batch.Length > MaxTransactionsPerBlock)
+            throw new ArgumentException($"A block allows at most {MaxTransactionsPerBlock} transfers");
         ValidatePendingTransactions(batch);
+        HashSet<Guid> submittedIds = batch.Select(transaction => transaction.Id).ToHashSet();
+        Transaction[] remaining = Mempool.PendingTransactions
+            .Where(transaction => !submittedIds.Contains(transaction.Id)).ToArray();
+        balanceService.ValidateSpending(batch.Concat(remaining), blocks);
         Transaction reward = Transaction.CreateCoinbaseTransaction(author, MiningReward);
         var block = new Block
         {
@@ -93,7 +108,7 @@ public sealed class BlockChain
             Transactions = [reward, .. batch]
         };
         AppendBlock(block);
-        Mempool.RemoveConfirmed(batch.Count);
+        Mempool.RemoveConfirmed(submittedIds);
     }
 
     public decimal GetBalance(string address)
@@ -109,12 +124,24 @@ public sealed class BlockChain
     public void ValidatePendingTransactions(IEnumerable<Transaction> transactions)
     {
         IReadOnlyList<Transaction> snapshot = transactions as IReadOnlyList<Transaction> ?? transactions.ToArray();
-        var ids = blocks.SelectMany(block => block.Transactions).Select(transaction => transaction.Id).ToHashSet();
-        foreach (Transaction transaction in snapshot)
+        var confirmedIds = blocks.SelectMany(block => block.Transactions).Select(transaction => transaction.Id).ToHashSet();
+        var batchIds = new HashSet<Guid>();
+        for (int position = 0; position < snapshot.Count; position++)
         {
-            TransactionService.Validate(transaction);
-            if (transaction.IsCoinbase) throw new ArgumentException("Only the blockchain can add mining rewards");
-            if (!ids.Add(transaction.Id)) throw new ArgumentException("Duplicate transaction ID");
+            Transaction transaction = snapshot[position];
+            try
+            {
+                TransactionService.Validate(transaction);
+                if (transaction.IsCoinbase) throw new ArgumentException("Only the blockchain can add mining rewards");
+                if (confirmedIds.Contains(transaction.Id))
+                    throw new ArgumentException("Transaction is already confirmed in the blockchain");
+                if (!batchIds.Add(transaction.Id))
+                    throw new ArgumentException("Duplicate transaction ID in the submitted list");
+            }
+            catch (ArgumentException exception)
+            {
+                throw new ArgumentException($"Transaction at position {position + 1}: {exception.Message}", exception);
+            }
         }
         balanceService.ValidateSpending(snapshot, blocks);
     }
@@ -137,6 +164,7 @@ public sealed class BlockChain
 
     private void AppendBlock(Block block)
     {
+        MiningRuns++;
         miningService.MineBlock(block, reportProgress);
         blocks.Add(block);
         if (block.Index % AdjustmentInterval == 0) AdjustDifficulty();

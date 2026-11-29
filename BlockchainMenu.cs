@@ -35,6 +35,7 @@ public sealed class BlockchainMenu
             Console.WriteLine(" 10 - Resubmit confirmed transaction");
             Console.WriteLine(" 11 - Verify transaction Merkle proof");
             Console.WriteLine(" 12 - Demonstrate Merkle integrity (8 transactions)");
+            Console.WriteLine(" 13 - Demonstrate safe block creation");
             Console.WriteLine("  0 - Exit");
             Console.WriteLine(new string('=', 66));
             Console.Write("Choose an option: ");
@@ -56,6 +57,7 @@ public sealed class BlockchainMenu
                     "10" => "RESUBMIT CONFIRMED TRANSACTION",
                     "11" => "MERKLE PROOF",
                     "12" => "MERKLE INTEGRITY DEMONSTRATION",
+                    "13" => "SAFE BLOCK CREATION",
                     _ => null
                 };
                 if (heading is not null) PrintSection(heading);
@@ -100,8 +102,11 @@ public sealed class BlockchainMenu
                     case "12":
                         new MerkleDemo(display).Run();
                         break;
+                    case "13":
+                        ShowBlockSafety();
+                        break;
                     default:
-                        Console.WriteLine("Choose a number from 0 to 12");
+                        Console.WriteLine("Choose a number from 0 to 13");
                         break;
                 }
             }
@@ -277,6 +282,63 @@ public sealed class BlockchainMenu
             Console.WriteLine($"Submission rejected: {exception.Message}");
         }
         Console.WriteLine($"Mempool after:  {chain.Mempool.Count}");
+    }
+
+    private void ShowBlockSafety()
+    {
+        Transaction[] batch = chain.Mempool.Peek(chain.MaxTransactionsPerBlock).ToArray();
+        if (batch.Length == 0)
+            throw new InvalidOperationException("Add transactions through option 3 first");
+        Console.WriteLine();
+        Console.WriteLine($"BLOCK CANDIDATE | Transfers: {batch.Length} | Taken in FIFO order");
+        for (int index = 0; index < batch.Length; index++)
+            Console.WriteLine($"[{index + 1}] {batch[index].Id} | {batch[index].Amount} BTC");
+        Console.WriteLine();
+        IReadOnlyList<WalletInfo> list = wallets.ListWallets();
+        DisplayWalletList(list);
+        string miner = SelectWalletAddress(list, "Miner name or number: ");
+        if (!int.TryParse(ReadRequired("Transaction number to change (0 = keep all unchanged): "), out int number)
+            || number < 0 || number > batch.Length)
+            throw new ArgumentException("Choose a listed transaction number or 0");
+        if (number != 0)
+        {
+            string input = ReadRequired("New amount in block candidate (0 or negative = invalid): ");
+            if (!decimal.TryParse(input.Replace(',', '.'),
+                NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,
+                CultureInfo.InvariantCulture, out decimal amount))
+                throw new ArgumentException("Enter a numeric BTC amount");
+            Transaction original = batch[number - 1];
+            batch[number - 1] = original with { Amount = amount };
+            Console.WriteLine($"Candidate transaction {number}: {original.Amount} -> {amount} BTC");
+            Console.WriteLine("The original transaction in the mempool is unchanged");
+        }
+
+        Console.WriteLine();
+        int blocksBefore = chain.Chain.Count;
+        int miningBefore = chain.MiningRuns;
+        int pendingBefore = chain.Mempool.Count;
+        int confirmedBefore = batch.Count(transaction => chain.IsAlreadyInChain(transaction.Id.ToString()));
+        bool accepted = false;
+        try
+        {
+            chain.AddBlock(batch, miner);
+            accepted = true;
+            hasUnsavedChanges = true;
+            Console.WriteLine("Result: Accepted");
+        }
+        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException)
+        {
+            Console.WriteLine("Result: Rejected");
+            Console.WriteLine($"Reason: {exception.Message}");
+        }
+        Console.WriteLine($"Submitted transfers: {batch.Length}");
+        Console.WriteLine($"Blocks:      {blocksBefore} -> {chain.Chain.Count}");
+        Console.WriteLine($"Mining runs: {miningBefore} -> {chain.MiningRuns} | Started: {chain.MiningRuns - miningBefore}");
+        Console.WriteLine($"Mempool:     {pendingBefore} -> {chain.Mempool.Count}");
+        int newlyConfirmed = batch.Count(transaction => chain.IsAlreadyInChain(transaction.Id.ToString())) - confirmedBefore;
+        Console.WriteLine($"New submitted IDs added: {newlyConfirmed}");
+        Console.WriteLine($"Blockchain is valid: {chain.IsValid()}");
+        if (accepted) SaveChanges();
     }
 
     private void ShowMerkleProof()
