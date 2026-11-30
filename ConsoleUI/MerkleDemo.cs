@@ -54,7 +54,7 @@ public sealed class MerkleDemo
         Console.WriteLine($"3 | ONE AMOUNT CHANGED IN AUDIT COPY | Position: 4 | {original.Amount} -> {modified[3].Amount} BTC");
         display.DisplayMerkleIntegrity(auditCopy);
         Console.WriteLine($"Same proof, changed transaction: {(new MerkleService().VerifyMerkleProof(modified[3], proof, originalRoot) ? "Valid" : "Invalid")}");
-        Console.WriteLine($"Changed transaction signature valid: {WalletService.VerifySignature(modified[3])}");
+        Console.WriteLine($"Changed transaction signature valid: {WalletCryptography.VerifySignature(modified[3])}");
 
         modified[6] = modified[6] with { Amount = modified[6].Amount + 1m };
         modified[7] = modified[7] with { Amount = modified[7].Amount + 1m };

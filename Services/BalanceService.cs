@@ -4,7 +4,7 @@ public sealed class BalanceService
 {
     public decimal GetBalance(string address, IEnumerable<Block> chain)
     {
-        WalletService.RequireAddress(address);
+        WalletCryptography.RequireAddress(address);
         decimal balance = 0;
         foreach (Transaction transaction in chain.SelectMany(block => block.Transactions))
         {
@@ -38,7 +38,7 @@ public sealed class BalanceService
                 available = GetBalance(transaction.From, chain);
             if (transaction.Amount > available)
                 throw new InvalidOperationException(
-                    $"Insufficient funds for {DisplayText.Shorten(transaction.From)} | Available: {available} BTC | Required: {transaction.Amount} BTC");
+                    $"Insufficient funds for {transaction.From} | Available: {available} BTC | Required: {transaction.Amount} BTC");
             remaining[transaction.From] = checked(available - transaction.Amount);
         }
     }

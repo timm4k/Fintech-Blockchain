@@ -5,7 +5,7 @@ public sealed class TransactionService
     public Transaction CreateTransaction(Wallet sender, string to, decimal amount)
     {
         ArgumentNullException.ThrowIfNull(sender);
-        WalletService.RequireAddress(to);
+        WalletCryptography.RequireAddress(to);
         ValidateAmount(amount);
         if (sender.Address == to) throw new ArgumentException("Sender and recipient must be different");
         var transaction = new Transaction(Guid.NewGuid(), sender.Address, to, amount,
@@ -21,7 +21,7 @@ public sealed class TransactionService
     public static void Validate(Transaction transaction)
     {
         ArgumentNullException.ThrowIfNull(transaction);
-        WalletService.RequireAddress(transaction.To);
+        WalletCryptography.RequireAddress(transaction.To);
         ValidateAmount(transaction.Amount, allowZero: transaction.IsCoinbase);
         if (transaction.Asset != "BTC") throw new ArgumentException("Only BTC transactions are supported");
         if (transaction.Id == Guid.Empty || transaction.TimeStamp.Kind != DateTimeKind.Utc)
@@ -33,10 +33,10 @@ public sealed class TransactionService
                 throw new ArgumentException("Invalid coinbase transaction");
             return;
         }
-        WalletService.RequireAddress(transaction.From);
+        WalletCryptography.RequireAddress(transaction.From);
         if (transaction.From == transaction.To)
             throw new ArgumentException("Sender and recipient must be different");
-        string? signatureError = WalletService.GetSignatureError(transaction);
+        string? signatureError = WalletCryptography.GetSignatureError(transaction);
         if (signatureError is not null) throw new ArgumentException(signatureError);
     }
 

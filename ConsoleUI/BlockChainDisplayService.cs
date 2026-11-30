@@ -59,7 +59,7 @@ public sealed class BlockChainDisplayService
             Console.WriteLine($"To:     {DisplayText.Shorten(transaction.To)}");
             Console.WriteLine($"Amount: {transaction.Amount} {transaction.Asset} | UTC: {transaction.TimeStamp:O}");
             if (!transaction.IsCoinbase)
-                Console.WriteLine($"Signature valid: {WalletService.VerifySignature(transaction)}");
+                Console.WriteLine($"Signature valid: {WalletCryptography.VerifySignature(transaction)}");
             Console.WriteLine();
         }
         if (!any) Console.WriteLine("No transactions");

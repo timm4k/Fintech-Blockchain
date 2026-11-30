@@ -8,3 +8,8 @@ data/
 *.key
 *.pfx
 *.p12
+.vs/
+.codex/
+.agents/
+*.user
+*.suo

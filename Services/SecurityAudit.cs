@@ -74,7 +74,7 @@ public sealed class SecurityAudit
             key.ImportSubjectPublicKeyInfo(Convert.FromBase64String(signer.PublicKey), out _);
             Require(key.VerifyData(forged.GetDataToSign(), Convert.FromBase64String(forged.Signature), HashAlgorithmName.SHA256),
                 "Attack must use a genuine signature from the wrong key");
-            return $"Owner: {DisplayText.Shorten(owner.Address)} | Signing key address: {DisplayText.Shorten(signer.Address)}\n"
+            return $"Owner: {owner.Address} | Signing key address: {signer.Address}\n"
                 + "Genuine owner transfer: Accepted | Signature under attacker's key: Valid\n"
                 + RejectSubmission(chain, forged, "Sender address does not match sender public key");
         });

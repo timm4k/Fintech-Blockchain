@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace FintechBlockchain;
 
-public sealed class BlockchainStorage(string path)
+public sealed class BlockchainStorage(string path) : IBlockchainStorage
 {
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
 

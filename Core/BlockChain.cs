@@ -117,7 +117,7 @@ public sealed class BlockChain
     public Block MinePending(string author)
     {
         IReadOnlyList<Transaction> batch = Mempool.Peek(MaxTransactionsPerBlock);
-        WalletService.RequireAddress(author);
+        WalletCryptography.RequireAddress(author);
         if (!IsValid()) throw new InvalidOperationException("Cannot mine a block on an invalid blockchain");
         ValidatePendingTransactions(batch);
         Transaction reward = Transaction.CreateCoinbaseTransaction(author, GetCurrentReward());
@@ -147,23 +147,84 @@ public sealed class BlockChain
         if (invalid is not null) { reason = invalid.ToString(); return false; }
         blocks.Add(block);
         if (block.Index % AdjustmentInterval == 0) AdjustDifficulty();
-        Mempool.RemoveConfirmed(block.Transactions);
-        var retained = new List<Transaction>();
-        foreach (Transaction transaction in Mempool.PendingTransactions)
-        {
-            try
-            {
-                balanceService.ValidateSpending(retained.Append(transaction), blocks);
-                retained.Add(transaction);
-            }
-            catch (Exception exception) when (exception is InvalidOperationException or OverflowException)
-            {
-                Mempool.RemoveConfirmed([transaction]);
-                Mempool.RecordRemoval(transaction.Id, "New confirmed block invalidated pending spending: " + exception.Message);
-            }
-        }
+        ReconcileMempool([]);
         reason = "Block accepted";
         return true;
+    }
+
+    public System.Numerics.BigInteger Chainwork => ComputeChainwork(blocks);
+
+    public static System.Numerics.BigInteger ComputeChainwork(IEnumerable<Block> chain)
+    {
+        ArgumentNullException.ThrowIfNull(chain);
+        System.Numerics.BigInteger work = 0;
+        foreach (Block block in chain)
+        {
+            ArgumentOutOfRangeException.ThrowIfLessThan(block.DifficultyAtMining, 1);
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(block.DifficultyAtMining, 64);
+            work += System.Numerics.BigInteger.One << (4 * block.DifficultyAtMining);
+        }
+        return work;
+    }
+
+    public bool TryReplaceChain(IReadOnlyList<Block> newChain) => TryReplaceChain(newChain, out _);
+
+    public bool TryReplaceChain(IReadOnlyList<Block> newChain, out string reason, bool allowBootstrap = false)
+    {
+        ArgumentNullException.ThrowIfNull(newChain);
+        Block[] candidate = newChain.ToArray();
+        InvalidBlockResult? invalid = new BlockchainValidator().FindFirstInvalidBlock(candidate);
+        if (invalid is not null) { reason = invalid.ToString(); return false; }
+        bool bootstrap = allowBootstrap && blocks.Count == 1 && Mempool.Count == 0;
+        if (candidate[0].Hash != blocks[0].Hash && !bootstrap)
+        { reason = "Different network genesis"; return false; }
+        int common = 0;
+        while (common < Math.Min(blocks.Count, candidate.Length) && blocks[common].Hash == candidate[common].Hash) common++;
+        int expected = common == 0 ? candidate[0].DifficultyAtMining
+            : common == blocks.Count ? Difficulty : NextDifficulty(candidate, common - 1);
+        for (int index = Math.Max(1, common); index < candidate.Length; index++)
+        {
+            if (candidate[index].DifficultyAtMining != expected)
+            { reason = $"Unexpected difficulty in block {index}"; return false; }
+            expected = NextDifficulty(candidate, index);
+        }
+        if (!(bootstrap && common == 0) && ComputeChainwork(candidate) <= Chainwork)
+        { reason = "Candidate chain has no greater accumulated work"; return false; }
+        Transaction[] orphaned = blocks.Skip(common).SelectMany(block => block.Transactions)
+            .Where(transaction => !transaction.IsCoinbase).ToArray();
+        blocks.Clear();
+        blocks.AddRange(candidate);
+        Difficulty = expected;
+        ReconcileMempool(orphaned);
+        reason = $"Chain replaced | Blocks: {blocks.Count} | Chainwork: {Chainwork} | Pending: {Mempool.Count}";
+        return true;
+    }
+
+    private void ReconcileMempool(IEnumerable<Transaction> orphaned)
+    {
+        MempoolEntry[] pending = Mempool.Entries.ToArray();
+        Mempool.RemoveConfirmed(pending.Select(entry => entry.Transaction).ToArray());
+        var confirmed = blocks.SelectMany(block => block.Transactions).Select(transaction => transaction.Id).ToHashSet();
+        var seen = new HashSet<Guid>();
+        foreach (MempoolEntry entry in pending.Concat(orphaned.Select(transaction => new MempoolEntry(transaction, DateTimeOffset.UtcNow))))
+        {
+            if (!seen.Add(entry.Transaction.Id)) continue;
+            if (confirmed.Contains(entry.Transaction.Id))
+            { Mempool.RecordRemoval(entry.Transaction.Id, "Confirmed in the accepted chain"); continue; }
+            RestorePendingTransaction(entry.Transaction, entry.ReceivedAt);
+        }
+    }
+
+    private int NextDifficulty(IReadOnlyList<Block> history, int? end = null)
+    {
+        int last = end ?? history.Count - 1;
+        int difficulty = history[last].DifficultyAtMining;
+        if (last == 0 || last % AdjustmentInterval != 0) return difficulty;
+        int start = Math.Max(0, last - AdjustmentInterval);
+        double averageTicks = (history[last].TimeStamp - history[start].TimeStamp).Ticks / (double)(last - start);
+        if (averageTicks < TargetBlockTime.Ticks / 2.0) return Math.Min(64, difficulty + 1);
+        if (averageTicks > TargetBlockTime.Ticks * 2.0) return Math.Max(1, difficulty - 1);
+        return difficulty;
     }
 
     public decimal GetBalance(string address)
@@ -222,18 +283,7 @@ public sealed class BlockChain
 
     private void AdjustDifficulty()
     {
-        int start = Math.Max(0, blocks.Count - 1 - AdjustmentInterval);
-        double averageTicks = (blocks[^1].TimeStamp - blocks[start].TimeStamp).Ticks
-            / (double)(blocks.Count - 1 - start);
-
-        if (averageTicks < TargetBlockTime.Ticks / 2.0)
-        {
-            Difficulty = Math.Min(64, Difficulty + 1);
-        }
-        else if (averageTicks > TargetBlockTime.Ticks * 2.0)
-        {
-            Difficulty = Math.Max(1, Difficulty - 1);
-        }
+        Difficulty = NextDifficulty(blocks);
     }
 
     public Block? FindBlockByIndex(int index)
@@ -254,7 +304,7 @@ public sealed class BlockChain
     public IReadOnlyList<(Transaction Transaction, int BlockIndex)> FindTransactionsByAddress(
         string address, TransactionDirection direction = TransactionDirection.All)
     {
-        WalletService.RequireAddress(address);
+        WalletCryptography.RequireAddress(address);
         if (!Enum.IsDefined(direction)) throw new ArgumentOutOfRangeException(nameof(direction));
         var results = new List<(Transaction Transaction, int BlockIndex)>();
         foreach (Block block in blocks)

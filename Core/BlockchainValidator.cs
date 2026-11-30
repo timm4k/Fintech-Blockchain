@@ -16,7 +16,7 @@ public sealed class BlockchainValidator
             Block? block = blocks[index];
             if (block is null) return new(index, "Block is missing");
             if (block.Index != index) return new(index, $"Incorrect block index: stored {block.Index}");
-            if (!WalletService.IsValidAddress(block.Author) || block.TimeStamp.Kind != DateTimeKind.Utc || block.Data is null)
+            if (!WalletCryptography.IsValidAddress(block.Author) || block.TimeStamp.Kind != DateTimeKind.Utc || block.Data is null)
                 return new(index, "Invalid block author, timestamp or data");
             if (block.DifficultyAtMining is < 1 or > 64) return new(index, "Invalid Proof of Work difficulty");
             if (block.Nonce < 0) return new(index, "Nonce must not be negative");

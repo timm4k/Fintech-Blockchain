@@ -14,7 +14,7 @@ public sealed class Wallet : IDisposable
         this.key = key;
         byte[] publicKey = key.ExportSubjectPublicKeyInfo();
         PublicKey = Convert.ToBase64String(publicKey);
-        Address = WalletService.GetAddress(publicKey);
+        Address = WalletCryptography.GetAddress(publicKey);
     }
 
     public byte[] Sign(byte[] data)
